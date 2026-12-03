@@ -31,9 +31,3 @@
 - Interface completa de ferramentas.
 - Testes e ajustes em mais aparelhos Android.
 
-## APK (build local)
-
-Se você já gerou o build debug localmente, o APK fica em:
-
-```text
-C:\Bdroid\android\app\build\outputs\apk\debug\app-debug.apk
