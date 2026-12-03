@@ -1,0 +1,31 @@
+# Dependências grandes (não versionadas)
+/blender/
+/external/SDL/
+
+# Builds
+/native/build-*/
+/android/build/
+/android/app/build/
+/android/.gradle/
+/android/.cxx/
+/android/local.properties
+
+# Artefatos
+*.apk
+*.aab
+*.so
+*.a
+*.o
+*.obj
+*.exe
+*.dll
+*.pdb
+
+# IDE
+.idea/
+.vs/
+.vscode/
+*.user
+
+# Logs temporários
+build-log.txt
