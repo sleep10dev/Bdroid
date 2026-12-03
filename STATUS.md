@@ -1,6 +1,6 @@
 # STATUS — Bdroid
 
-Atualizado: 2026-12-02
+Atualizado: 2026-12-03
 
 ## Local do projeto (importante)
 - **Build oficial:** `C:\Bdroid`  (caminho ASCII e curto — o AGP/NDK recusam
@@ -8,7 +8,7 @@ Atualizado: 2026-12-02
 - Atalho no workspace: `C:\Users\User\Documents\Projeto Padrão\Bdroid`
   → junção para `C:\Bdroid`.
 
-## Fase atual: M2 — primeira ferramenta tátil (seleção + extrusão) ✅ no host
+## Fase atual: M4 ✅ (ferramentas táteis, seleção múltipla, undo/redo) + M3 parcial (exportação OBJ)
 
 ### Decisões confirmadas
 - Foco inicial: **modelagem tátil** (bmesh).
@@ -19,6 +19,8 @@ Atualizado: 2026-12-02
 - [x] Mapa: reaproveitar `blenlib`/`bmesh`/`geometry`/`blenloader`;
       substituir GHOST→SDL2, UI desktop→UI tátil, GL 4.3→GLES 3.
 - [x] **NDK r27c (27.2.12479018)** e **CMake 3.22.1** instalados no SDK.
+      (Hoje o `app/build.gradle` usa **NDK 28.2.13676358 / r28**; o r27 segue
+      instalado. Ver `docs/AMBIENTE.md`.)
 - [x] SDL2 `release-2.30.9` clonado em `external/SDL`.
 - [x] Projeto Android criado (`android/`): Gradle 8.1.1 + AGP 8.1.1,
       `arm64-v8a`/`x86_64`, CMake, `MainActivity extends SDLActivity`.
@@ -283,20 +285,73 @@ Atualizado: 2026-12-02
   face → arrastar → extrusão) só foi validado pelo caminho C equivalente no
   host.
 
+### M4 — suíte tátil completa + undo/redo + HUD no viewport ✅ (2026-12-03)
+- **API C (`native/bdroid/bdroid_api.hh` / `bdroid_mesh.cpp`):**
+  - Seleção múltipla persistente (`BM_ELEM_SELECT`): `bdroid_mesh_select_clear`,
+    `bdroid_mesh_select_all`, `bdroid_mesh_face_select`,
+    `bdroid_mesh_face_is_selected`, `bdroid_mesh_selected_count`,
+    `bdroid_mesh_selected_triangles`.
+  - Histórico Undo/Redo (`BM_mesh_copy`, limite 24 snapshots):
+    `bdroid_mesh_push_undo`, `bdroid_mesh_undo`, `bdroid_mesh_redo`,
+    `bdroid_mesh_can_undo`, `bdroid_mesh_can_redo`, `bdroid_mesh_clear_history`,
+    `bdroid_mesh_restore_undo_peek` (para preview interativo ao arrastar).
+  - Operadores BMesh reais sobre a seleção:
+    `bdroid_mesh_extrude_selected`, `bdroid_mesh_move_selected_normal`,
+    `bdroid_mesh_inset_selected` (`inset_region`),
+    `bdroid_mesh_bevel_selected` (`bevel`),
+    `bdroid_mesh_subdivide_selected` (`subdivide_edges` com `use_grid_fill`),
+    `bdroid_mesh_smooth_selected` (`smooth_vert`),
+    `bdroid_mesh_delete_selected` (`delete` com `DEL_FACES = 5`).
+- **Smoke test no host (`native/tests/bdroid_api_smoke.cpp`):**
+  - Asserções rígidas (`BDROID_CHECK`) cobrindo seleção múltipla, preview por
+    snapshot, `undo`/`redo`, `extrude_selected`, `inset`, `move_normal`,
+    `subdivide`, `smooth`, `bevel` e `delete`.
+  - Executado em `bmesh_smoke_host.exe` (MSYS2 UCRT64): `EXIT=0`.
+- **Viewport e HUD tátil (`android/app/src/main/cpp/touch_hud.hh` + `main.cpp`):**
+  - Barra inferior com 8 ferramentas (`SEL`, `EXT`, `INS`, `BEV`, `MOV`, `SUB`,
+    `SMO`, `DEL`) + barra superior direita (`UND`, `RED`, `PRM`) + contador de
+    vértices/faces/seleção em GLES 3 puro (fonte bitmap 3×5 embutida, sem
+    dependências externas).
+  - Preview ao vivo enquanto arrasta o dedo em `EXT`, `INS`, `BEV` e `MOV`.
+  - Pintura de seleção contínua no modo `SEL` e zoom por pinça com 2 dedos.
+- **Build Android (`tools/build-android.ps1 assembleDebug`):**
+  - Compilado para `arm64-v8a` e `x86_64` (`BUILD SUCCESSFUL`), gerando
+    `C:\Bdroid\android\app\build\outputs\apk\debug\app-debug.apk`.
+
+### M3 — exportação OBJ + botão `EXP` no HUD ✅ (2026-12-03)
+- **API C (`native/bdroid/bdroid_api.hh` / `bdroid_mesh.cpp`):**
+  - `bdroid_mesh_export_obj(mesh, path, object_name)` escreve Wavefront OBJ
+    com `v`, `vn` (normal suave por vértice, via `BM_mesh_normals_update`) e
+    `f i//i`. Sem UVs/materiais — o formato que modeladores e slicers aceitam.
+  - Usa `BM_mesh_elem_index_ensure(bm, BM_VERT)` para os índices das faces;
+    devolve 0 se a malha estiver vazia ou o arquivo não abrir.
+  - Não puxa `blenloader`/DNA: é escrita direta do BMesh, então o link do APK
+    continua enxuto.
+- **Teste host (`native/tests/bdroid_api_smoke.cpp`):** exporta um cubo para
+  `bdroid_export_test.obj`, relê o arquivo e exige `v=8`, `vn=8`, `f=6` e a
+  linha `o teste`; apaga o arquivo no fim. Smoke completo: `EXIT=0`.
+- **HUD (`touch_hud.hh`):** novo `TOOL_EXPORT` e 4º botão `EXP` no topo
+  (`UND`/`RED`/`PRM`/`EXP`). A fonte bitmap 3×5 ganhou o glifo `J` para o
+  aviso "OBJ SALVO"; `FALHA OBJ` aparece se a escrita falhar.
+- **App (`main.cpp`):** `EXP` grava em
+  `SDL_AndroidGetExternalStoragePath()/bdroid_model.obj`
+  (app-specific, sem permissão de armazenamento), loga o caminho completo no
+  logcat e mostra o aviso por 3 s no viewport.
+- **Build Android:** `assembleDebug` recompilado para `arm64-v8a` e `x86_64`;
+  APK **12,48 MB**, `libmain.so` arm64 **1,48 MB**.
+- **Ambiente recuperado:** a árvore do Blender tinha sido movida para a Lixeira
+  e o SDK/NDK Android estava em `C:\Windows.old`; ambos foram restaurados
+  (a árvore para `Downloads\blender-main` e o SDK via junction em
+  `%LOCALAPPDATA%\Android\Sdk`). Sem isso o build não recompilava.
+
 ### Próximo passo exato
-1. Rodar o APK num aparelho (quando houver) e conferir no
-   `adb logcat -s Bdroid`: `Bdroid: face N tocada ...` ao tocar e
-   `Bdroid: extrusao face=N offset=... ok=1 nova=M` ao soltar.
-2. Próximas ferramentas (mesma receita: operador bmesh + gesto):
-   - mover/inset (`inset_region`), bevel (`bevel`), loop cut (`subdivide_edges`),
-     delete (`delete`), subdividir (`subdivide_edges`), smooth (`smooth_vert`).
-   - desfazer: guardar um `BMesh` clone antes de cada operação
-     (`BM_mesh_copy`) — não existe undo do Blender aqui.
-3. Seleção múltipla (arrastar o dedo com a ferramenta "selecionar" pinta
-   faces com `BM_ELEM_TAG` e o extrude usa o modo `%hef` que já está pronto).
-4. Quando houver aparelho: instalar o APK e ver
-   `adb logcat -s Bdroid` (`[blenlib]`, `[bmesh]`, `[api]`, `Bdroid: face ...`,
-   `Bdroid: extrusao ...`).
+1. Conectar um aparelho/emulador (`adb devices`) e validar os gestos no APK:
+   seleção múltipla (`SEL`), preview ao vivo (`EXT`/`INS`/`BEV`/`MOV`),
+   ações instantâneas (`SUB`/`SMO`/`DEL`), `UND`/`RED`, pinça de zoom e `EXP`
+   (conferir `Android/data/org.bdroid/files/bdroid_model.obj`).
+2. Continuar **M3**: exportar **GLB** (binário, para visualizadores web) e/ou
+   importar OBJ; depois ferramentas adicionais (escala/rotação por pivô,
+   loop cut dedicado, grid/wireframe M5).
 
 ## Bloqueios / riscos
 - **Caminho não-ASCII** já resolvido movendo para `C:\Bdroid`.

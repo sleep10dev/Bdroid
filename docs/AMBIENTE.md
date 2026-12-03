@@ -4,15 +4,16 @@
 
 | Ferramenta | Versão / caminho |
 |---|---|
-| JDK | Microsoft OpenJDK **17.0.21** (`C:\Program Files\Microsoft\jdk-17.0.21.102-hotspot`) |
+| JDK | Microsoft OpenJDK **17.0.21** (`.tools\jdk\jdk-17.0.21.1+2` dentro do projeto) |
 | Git | `C:\Program Files\Git\cmd\git.exe` |
 | Python | `C:\Users\User\AppData\Local\Microsoft\WindowsApps\python.exe` |
-| Android SDK | `C:\Users\User\AppData\Local\Android\Sdk` |
+| Android SDK | `C:\Users\User\AppData\Local\Android\Sdk` (junction para `C:\Windows.old\...\Sdk`) |
 | Platform | `android-34` |
 | Build-tools | `34.0.0` |
 | cmdline-tools | `latest` |
-| **NDK** | **27.2.12479018 (r27c)** |
+| **NDK** | **28.2.13676358 (r28)** — é o `ndkVersion` do `app/build.gradle` |
 | **CMake (SDK)** | **3.22.1** |
+| Host (Windows) | MSYS2 UCRT64 (`C:\msys64\ucrt64\bin`, g++ 16.2.0) |
 | Gradle | 8.1.1 (wrapper do projeto) |
 | AGP | 8.1.1 |
 
@@ -43,3 +44,11 @@
 - O NDK não estava instalado no início; foi instalado via `sdkmanager`.
 - Não há `cmake`/`ninja`/`gradle` globais: usamos os do SDK e o wrapper do
   projeto, então não precisa mexer no PATH.
+- Em 2026-12-03 o SDK/NDK foi restaurado de `C:\Windows.old` para
+  `%LOCALAPPDATA%\Android\Sdk` via **junction** (o Gradle/CMake seguem o link
+  normalmente). Se o build reclamar de NDK ausente, confira a junction antes de
+  baixar tudo de novo.
+- A árvore do Blender precisa existir em `C:\Bdroid\blender` (o `preparar.ps1`
+  cria a junction para o clone real) e o SDL2 em `external\SDL`.
+- O build host usa `native\build-host-msys2.sh`; o teste imprime as contagens de
+  malha e a exportação OBJ (`v=8 vn=8 f=6` para o cubo).

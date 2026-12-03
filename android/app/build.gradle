@@ -1,5 +1,13 @@
 apply plugin: 'com.android.application'
 
+// Assinatura de release.
+// O keystore e o keystore.properties ficam fora do controle de versão.
+def keystorePropertiesFile = rootProject.file('keystore.properties')
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+}
+
 android {
     namespace "org.bdroid"
     compileSdkVersion 34

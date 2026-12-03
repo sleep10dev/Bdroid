@@ -52,6 +52,12 @@ com SDL2 e OpenGL ES 3, girando por toque.
   (SAF — Storage Access Framework).
 - Exportar `.blend` e `.obj`/`.glb` (via `io`/`tinygltf`).
 
+**Feito antes do `.blend` (2026-12-03):** exportação **Wavefront OBJ** direta do
+BMesh (`bdroid_mesh_export_obj`, sem `blenloader`/DNA), com `v`, `vn` e
+`f v//vn`, disparada pelo botão `EXP` do HUD. Cobre o caso de uso de levar o
+modelo para um slicer/outro modelador sem arrastar o `blenloader` para o APK.
+Ainda faltam: importar OBJ/`.blend`, salvar `.blend` e exportar GLB.
+
 **Pronto quando:** abre `cena.blend` do desktop no celular e salva alterações.
 
 **Risco:** `blenloader` arrasta `blenkernel` (593 arquivos, 12 MB). Pode exigir

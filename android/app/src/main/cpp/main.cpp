@@ -14,11 +14,13 @@
 #include <SDL.h>
 #include <GLES3/gl3.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 
 #include "bdroid_api.hh"
+#include "touch_hud.hh"
 
 // M1: exposta em smoke.cpp (usa o blenlib do Blender).
 extern "C" void bdroid_blenlib_smoke();
@@ -163,9 +165,10 @@ static bool project_point(const Mat4 &m, const float in[4], float out[3]) {
 
 /* Câmera do app: mesma matriz usada para desenhar, para o toque bater no
  * lugar certo. */
-static void build_camera(int w, int h, float yaw, float pitch, Mat4 &r_model, Mat4 &r_mvp) {
+static void build_camera(
+    int w, int h, float yaw, float pitch, float cam_dist, Mat4 &r_model, Mat4 &r_mvp) {
   r_model = mat4_mul(mat4_rot_x(pitch), mat4_rot_y(yaw));
-  const Mat4 view = mat4_translate(0.0f, 0.0f, -5.0f);
+  const Mat4 view = mat4_translate(0.0f, 0.0f, -cam_dist);
   const Mat4 proj =
       mat4_perspective(1.0472f /* 60° */, (float)w / (float)h, 0.1f, 100.0f);
   r_mvp = mat4_mul(mat4_mul(proj, view), r_model);
@@ -182,6 +185,7 @@ static int pick_face_at(BdroidMesh *mesh,
                         int h,
                         float yaw,
                         float pitch,
+                        float cam_dist,
                         float r_hit[3],
                         float r_normal[3]) {
   if (w <= 0 || h <= 0) {
@@ -189,7 +193,7 @@ static int pick_face_at(BdroidMesh *mesh,
   }
 
   Mat4 model, mvp;
-  build_camera(w, h, yaw, pitch, model, mvp);
+  build_camera(w, h, yaw, pitch, cam_dist, model, mvp);
   Mat4 inv_mvp, inv_model;
   if (!mat4_invert(mvp, inv_mvp) || !mat4_invert(model, inv_model)) {
     return -1;
@@ -273,7 +277,7 @@ static float g_triangles[kMaxTris * 6 * 3];
 
 enum Primitive { PRIM_CUBE, PRIM_ICOSPHERE, PRIM_UVSPHERE, PRIM_CONE, PRIM_CIRCLE, PRIM_COUNT };
 
-static const char *kPrimitiveNames[PRIM_COUNT] = {"cubo", "icosphere", "uvsphere", "cone", "circulo"};
+static const char *kPrimitiveNames[PRIM_COUNT] = {"CUBO", "ICO", "UV", "CONE", "CIRC"};
 
 static void build_primitive(BdroidMesh *mesh, int which) {
   bdroid_mesh_clear(mesh);
@@ -398,140 +402,358 @@ int main(int, char **) {
   };
   upload_mesh();
 
-  /* Destaque da seleção: buffers pequenos (uma face). */
-  static float g_sel_tris[256 * 6 * 3];
-  int sel_face = -1;
+  /* Destaque da seleção (suporta múltiplas faces selecionadas). */
+  static float g_sel_tris[kMaxTris * 6 * 3];
   int sel_vert_count = 0;
   auto upload_selection = [&]() {
-    sel_vert_count = 0;
-    if (sel_face >= 0) {
-      const int tris = bdroid_mesh_face_triangles(mesh, sel_face, g_sel_tris, 256);
-      if (tris > 0) {
-        sel_vert_count = tris;
-      }
-    }
+    const int tris = bdroid_mesh_selected_triangles(mesh, g_sel_tris, kMaxTris);
+    sel_vert_count = (tris > 0) ? tris : 0;
     glBindBuffer(GL_ARRAY_BUFFER, sel_vbo);
     glBufferData(
         GL_ARRAY_BUFFER, (GLsizeiptr)sel_vert_count * 3 * 6 * sizeof(float), g_sel_tris, GL_DYNAMIC_DRAW);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
   };
 
+  bdroid_hud::HudRenderer hud;
+  hud.init();
+
   glEnable(GL_DEPTH_TEST);
   glEnable(GL_CULL_FACE);
 
-  float yaw = 0.6f, pitch = -0.3f;
-  SDL_FingerID active_finger = -1;
+  float yaw = 0.6f, pitch = -0.3f, cam_dist = 5.0f;
+  bdroid_hud::ToolId active_tool = bdroid_hud::TOOL_EXTRUDE;
+  char hud_notice[64] = "";
+  Uint32 hud_notice_until = 0;
+
+  auto apply_drag_tool = [&](bdroid_hud::ToolId tool, float amount) {
+    switch (tool) {
+      case bdroid_hud::TOOL_EXTRUDE:
+        return bdroid_mesh_extrude_selected(mesh, amount) != 0;
+      case bdroid_hud::TOOL_INSET:
+        return bdroid_mesh_inset_selected(mesh, std::max(0.01f, amount), 0.0f) != 0;
+      case bdroid_hud::TOOL_BEVEL:
+        return bdroid_mesh_bevel_selected(mesh, std::max(0.01f, amount), 2) != 0;
+      case bdroid_hud::TOOL_MOVE:
+        return bdroid_mesh_move_selected_normal(mesh, amount) != 0;
+      default:
+        return false;
+    }
+  };
+
+  auto apply_instant_tool = [&](bdroid_hud::ToolId tool) -> bool {
+    if (bdroid_mesh_selected_count(mesh) == 0) {
+      return false;
+    }
+    if (!bdroid_mesh_push_undo(mesh)) {
+      return false;
+    }
+    int ok = 0;
+    if (tool == bdroid_hud::TOOL_SUBDIV) {
+      ok = bdroid_mesh_subdivide_selected(mesh, 1);
+    } else if (tool == bdroid_hud::TOOL_SMOOTH) {
+      ok = bdroid_mesh_smooth_selected(mesh, 0.5f);
+    } else if (tool == bdroid_hud::TOOL_DELETE) {
+      ok = bdroid_mesh_delete_selected(mesh);
+    }
+    if (!ok) {
+      bdroid_mesh_undo(mesh);
+      return false;
+    }
+    upload_mesh();
+    upload_selection();
+    return true;
+  };
+
+  struct FingerSlot {
+    bool down = false;
+    SDL_FingerID id = -1;
+    float x = 0.0f;
+    float y = 0.0f;
+  };
+  FingerSlot fingers[2];
+
   float last_x = 0.0f, last_y = 0.0f;
   Uint32 finger_down_ms = 0;
   float finger_down_x = 0.0f, finger_down_y = 0.0f;
+  float prev_pinch_dist = 0.0f;
+  bool drag_preview_applied = false;
+  int paint_sel_value = 1;
 
-  /* Estado do gesto: orbitar no vazio, extrudar quando o toque cai numa face. */
-  enum TouchMode { TOUCH_NONE, TOUCH_ORBIT, TOUCH_EXTRUDE };
+  enum TouchMode { TOUCH_NONE, TOUCH_HUD, TOUCH_ORBIT, TOUCH_PAINT_SELECT, TOUCH_DRAG_TOOL, TOUCH_PINCH };
   TouchMode touch_mode = TOUCH_NONE;
-  int tool_face = -1;
-  float tool_dy = 0.0f;
+
+  auto handle_hud_button = [&](bdroid_hud::ToolId id) {
+    switch (id) {
+      case bdroid_hud::TOOL_SELECT:
+      case bdroid_hud::TOOL_EXTRUDE:
+      case bdroid_hud::TOOL_INSET:
+      case bdroid_hud::TOOL_BEVEL:
+      case bdroid_hud::TOOL_MOVE:
+        active_tool = id;
+        break;
+      case bdroid_hud::TOOL_SUBDIV:
+      case bdroid_hud::TOOL_SMOOTH:
+      case bdroid_hud::TOOL_DELETE:
+        if (!apply_instant_tool(id)) {
+          active_tool = id;
+        }
+        break;
+      case bdroid_hud::TOOL_UNDO:
+        if (bdroid_mesh_undo(mesh)) {
+          upload_mesh();
+          upload_selection();
+        }
+        break;
+      case bdroid_hud::TOOL_REDO:
+        if (bdroid_mesh_redo(mesh)) {
+          upload_mesh();
+          upload_selection();
+        }
+        break;
+      case bdroid_hud::TOOL_PRIM:
+        current_primitive = (current_primitive + 1) % PRIM_COUNT;
+        bdroid_mesh_clear_history(mesh);
+        bdroid_mesh_select_clear(mesh);
+        build_primitive(mesh, current_primitive);
+        upload_mesh();
+        upload_selection();
+        break;
+      case bdroid_hud::TOOL_EXPORT: {
+        char path[1024];
+#ifdef __ANDROID__
+        const char *dir = SDL_AndroidGetExternalStoragePath();
+#else
+        const char *dir = nullptr;
+#endif
+        if (dir != nullptr && dir[0] != '\0') {
+          std::snprintf(path, sizeof(path), "%s/bdroid_model.obj", dir);
+        } else {
+          std::snprintf(path, sizeof(path), "bdroid_model.obj");
+        }
+
+        if (bdroid_mesh_export_obj(mesh, path, "bdroid_mesh") != 0) {
+          SDL_Log("Bdroid: OBJ exportado para %s", path);
+          std::snprintf(hud_notice, sizeof(hud_notice), "OBJ SALVO");
+        } else {
+          SDL_Log("Bdroid: falha ao exportar OBJ em %s", path);
+          std::snprintf(hud_notice, sizeof(hud_notice), "FALHA OBJ");
+        }
+        hud_notice_until = SDL_GetTicks() + 3000;
+        break;
+      }
+      default:
+        break;
+    }
+  };
 
   bool running = true;
 
   while (running) {
+    int dw = 0, dh = 0;
+    SDL_GL_GetDrawableSize(window, &dw, &dh);
+    if (dh <= 0) dh = 1;
+
+    const auto hud_buttons = bdroid_hud::build_layout(
+        dw, dh, active_tool, bdroid_mesh_can_undo(mesh) != 0, bdroid_mesh_can_redo(mesh) != 0);
+
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
       switch (ev.type) {
         case SDL_QUIT:
           running = false;
           break;
-        case SDL_FINGERDOWN:
-          if (active_finger == -1) {
-            active_finger = ev.tfinger.fingerId;
-            last_x = ev.tfinger.x;
-            last_y = ev.tfinger.y;
-            finger_down_x = ev.tfinger.x;
-            finger_down_y = ev.tfinger.y;
-            finger_down_ms = SDL_GetTicks();
-            tool_dy = 0.0f;
+        case SDL_FINGERDOWN: {
+          int slot = -1;
+          if (!fingers[0].down) slot = 0;
+          else if (!fingers[1].down) slot = 1;
+          if (slot < 0) break;
 
-            int dw = 0, dh = 0;
-            SDL_GL_GetDrawableSize(window, &dw, &dh);
-            float hit[3] = {0.0f, 0.0f, 0.0f};
-            float nrm[3] = {0.0f, 0.0f, 0.0f};
-            const int f = pick_face_at(
-                mesh, ev.tfinger.x, ev.tfinger.y, dw, dh, yaw, pitch, hit, nrm);
+          fingers[slot] = {true, ev.tfinger.fingerId, ev.tfinger.x, ev.tfinger.y};
 
-            if (f >= 0) {
-              touch_mode = TOUCH_EXTRUDE;
-              tool_face = f;
-              sel_face = f;
-              upload_selection();
-              SDL_Log("Bdroid: face %d tocada em (%.2f,%.2f,%.2f) normal=(%.2f,%.2f,%.2f)",
-                      f,
-                      hit[0],
-                      hit[1],
-                      hit[2],
-                      nrm[0],
-                      nrm[1],
-                      nrm[2]);
-            } else {
-              touch_mode = TOUCH_ORBIT;
-            }
-          }
-          break;
-        case SDL_FINGERMOTION:
-          if (ev.tfinger.fingerId == active_finger) {
-            if (touch_mode == TOUCH_EXTRUDE) {
-              tool_dy = ev.tfinger.y - finger_down_y;
-            } else if (touch_mode == TOUCH_ORBIT) {
-              yaw += (ev.tfinger.x - last_x) * 6.0f;
-              pitch += (ev.tfinger.y - last_y) * 6.0f;
-            }
-            last_x = ev.tfinger.x;
-            last_y = ev.tfinger.y;
-          }
-          break;
-        case SDL_FINGERUP:
-          if (ev.tfinger.fingerId == active_finger) {
-            const Uint32 dt = SDL_GetTicks() - finger_down_ms;
-            const float dx = ev.tfinger.x - finger_down_x;
-            const float dy = ev.tfinger.y - finger_down_y;
-
-            if (touch_mode == TOUCH_EXTRUDE && tool_face >= 0) {
-              /* Arrastar para cima (dy negativo) move a face para fora. Toque
-               * curto sem arrasto usa uma altura padrão. */
-              const bool is_tap = (dt < 250 && dx * dx + dy * dy < 0.01f);
-              const float offset = is_tap ? 0.4f : -tool_dy * 4.0f;
-
-              int new_face = -1;
-              const int ok = bdroid_mesh_extrude_face(mesh, tool_face, offset, &new_face);
-              SDL_Log("Bdroid: extrusao face=%d offset=%.2f ok=%d nova=%d",
-                      tool_face,
-                      offset,
-                      ok,
-                      new_face);
-              if (ok) {
-                upload_mesh();
-              }
-
-              /* Mantém a tampa nova selecionada: dá para arrastar de novo e
-               * continuar extrudando. */
-              sel_face = (ok && new_face >= 0) ? new_face : -1;
-              upload_selection();
-              tool_face = -1;
-            } else if (dt < 250 && dx * dx + dy * dy < 0.01f) {
-              /* Toque curto no vazio: troca a primitiva. */
-              current_primitive = (current_primitive + 1) % PRIM_COUNT;
-              build_primitive(mesh, current_primitive);
+          if (fingers[0].down && fingers[1].down) {
+            if (touch_mode == TOUCH_DRAG_TOOL) {
+              bdroid_mesh_undo(mesh);
               upload_mesh();
-              sel_face = -1;
+              upload_selection();
+              drag_preview_applied = false;
+            }
+            const float dx = fingers[1].x - fingers[0].x;
+            const float dy = fingers[1].y - fingers[0].y;
+            prev_pinch_dist = std::sqrt(dx * dx + dy * dy);
+            touch_mode = TOUCH_PINCH;
+            break;
+          }
+
+          last_x = ev.tfinger.x;
+          last_y = ev.tfinger.y;
+          finger_down_x = ev.tfinger.x;
+          finger_down_y = ev.tfinger.y;
+          finger_down_ms = SDL_GetTicks();
+          drag_preview_applied = false;
+
+          const int btn_idx = bdroid_hud::hit_test(
+              hud_buttons, ev.tfinger.x * (float)dw, ev.tfinger.y * (float)dh);
+          if (btn_idx >= 0) {
+            handle_hud_button(hud_buttons[btn_idx].id);
+            touch_mode = TOUCH_HUD;
+            break;
+          }
+
+          float hit[3] = {0.0f, 0.0f, 0.0f};
+          float nrm[3] = {0.0f, 0.0f, 0.0f};
+          const int f = pick_face_at(
+              mesh, ev.tfinger.x, ev.tfinger.y, dw, dh, yaw, pitch, cam_dist, hit, nrm);
+
+          if (f >= 0) {
+            if (active_tool == bdroid_hud::TOOL_SELECT) {
+              const int was_sel = bdroid_mesh_face_is_selected(mesh, f);
+              paint_sel_value = was_sel ? 0 : 1;
+              bdroid_mesh_face_select(mesh, f, paint_sel_value);
+              upload_selection();
+              touch_mode = TOUCH_PAINT_SELECT;
+            } else if (active_tool == bdroid_hud::TOOL_SUBDIV ||
+                       active_tool == bdroid_hud::TOOL_SMOOTH ||
+                       active_tool == bdroid_hud::TOOL_DELETE) {
+              if (bdroid_mesh_selected_count(mesh) == 0) {
+                bdroid_mesh_face_select(mesh, f, 1);
+              }
+              apply_instant_tool(active_tool);
+              touch_mode = TOUCH_HUD;
+            } else {
+              if (bdroid_mesh_selected_count(mesh) == 0) {
+                bdroid_mesh_face_select(mesh, f, 1);
+                upload_selection();
+              }
+              if (bdroid_mesh_push_undo(mesh)) {
+                touch_mode = TOUCH_DRAG_TOOL;
+                SDL_Log("Bdroid: face %d iniciando ferramenta %d em (%.2f,%.2f,%.2f)",
+                        f, (int)active_tool, hit[0], hit[1], hit[2]);
+              } else {
+                touch_mode = TOUCH_ORBIT;
+              }
+            }
+          } else {
+            touch_mode = TOUCH_ORBIT;
+          }
+          break;
+        }
+        case SDL_FINGERMOTION: {
+          for (int i = 0; i < 2; ++i) {
+            if (fingers[i].down && fingers[i].id == ev.tfinger.fingerId) {
+              fingers[i].x = ev.tfinger.x;
+              fingers[i].y = ev.tfinger.y;
+            }
+          }
+
+          if (touch_mode == TOUCH_PINCH && fingers[0].down && fingers[1].down) {
+            const float dx = fingers[1].x - fingers[0].x;
+            const float dy = fingers[1].y - fingers[0].y;
+            const float dist = std::sqrt(dx * dx + dy * dy);
+            if (prev_pinch_dist > 1e-4f && dist > 1e-4f) {
+              cam_dist = std::clamp(cam_dist * (prev_pinch_dist / dist), 1.8f, 18.0f);
+            }
+            prev_pinch_dist = dist;
+            break;
+          }
+
+          if (!fingers[0].down || fingers[0].id != ev.tfinger.fingerId) break;
+
+          if (touch_mode == TOUCH_ORBIT) {
+            yaw += (ev.tfinger.x - last_x) * 6.0f;
+            pitch += (ev.tfinger.y - last_y) * 6.0f;
+          } else if (touch_mode == TOUCH_PAINT_SELECT) {
+            float hit[3], nrm[3];
+            const int f = pick_face_at(
+                mesh, ev.tfinger.x, ev.tfinger.y, dw, dh, yaw, pitch, cam_dist, hit, nrm);
+            if (f >= 0 && bdroid_mesh_face_is_selected(mesh, f) != paint_sel_value) {
+              bdroid_mesh_face_select(mesh, f, paint_sel_value);
               upload_selection();
             }
+          } else if (touch_mode == TOUCH_DRAG_TOOL) {
+            const float dy = ev.tfinger.y - finger_down_y;
+            const float dx = ev.tfinger.x - finger_down_x;
+            if (dx * dx + dy * dy > 0.00015f) {
+              float amount = -dy * 4.0f;
+              if (active_tool == bdroid_hud::TOOL_INSET) {
+                amount = std::max(0.02f, std::fabs(dy) * 1.5f + dx * 0.5f);
+              } else if (active_tool == bdroid_hud::TOOL_BEVEL) {
+                amount = std::max(0.01f, std::fabs(dy) * 0.9f + std::fabs(dx) * 0.4f);
+              }
+              if (bdroid_mesh_restore_undo_peek(mesh)) {
+                if (apply_drag_tool(active_tool, amount)) {
+                  drag_preview_applied = true;
+                  upload_mesh();
+                  upload_selection();
+                }
+              }
+            }
+          }
 
-            active_finger = -1;
-            touch_mode = TOUCH_NONE;
+          last_x = ev.tfinger.x;
+          last_y = ev.tfinger.y;
+          break;
+        }
+        case SDL_FINGERUP: {
+          for (int i = 0; i < 2; ++i) {
+            if (fingers[i].down && fingers[i].id == ev.tfinger.fingerId) {
+              fingers[i].down = false;
+              fingers[i].id = -1;
+            }
+          }
+          if (fingers[0].down || fingers[1].down) {
+            if (touch_mode == TOUCH_PINCH) {
+              touch_mode = TOUCH_NONE;
+            }
+            break;
+          }
+
+          const Uint32 dt = SDL_GetTicks() - finger_down_ms;
+          const float dx = ev.tfinger.x - finger_down_x;
+          const float dy = ev.tfinger.y - finger_down_y;
+          const bool is_tap = (dt < 250 && dx * dx + dy * dy < 0.0005f);
+
+          if (touch_mode == TOUCH_DRAG_TOOL) {
+            if (is_tap && !drag_preview_applied) {
+              float def_amount = 0.4f;
+              if (active_tool == bdroid_hud::TOOL_INSET) def_amount = 0.2f;
+              else if (active_tool == bdroid_hud::TOOL_BEVEL) def_amount = 0.1f;
+              else if (active_tool == bdroid_hud::TOOL_MOVE) def_amount = 0.25f;
+
+              if (bdroid_mesh_restore_undo_peek(mesh) && apply_drag_tool(active_tool, def_amount)) {
+                drag_preview_applied = true;
+                upload_mesh();
+                upload_selection();
+              }
+            }
+            if (!drag_preview_applied) {
+              bdroid_mesh_undo(mesh);
+            }
+          } else if (touch_mode == TOUCH_ORBIT && is_tap && active_tool == bdroid_hud::TOOL_SELECT) {
+            bdroid_mesh_select_clear(mesh);
+            upload_selection();
+          }
+
+          touch_mode = TOUCH_NONE;
+          break;
+        }
+        case SDL_MOUSEBUTTONDOWN:
+          if (ev.button.which != SDL_TOUCH_MOUSEID && ev.button.button == SDL_BUTTON_LEFT) {
+            const int btn_idx =
+                bdroid_hud::hit_test(hud_buttons, (float)ev.button.x, (float)ev.button.y);
+            if (btn_idx >= 0) {
+              handle_hud_button(hud_buttons[btn_idx].id);
+            }
           }
           break;
         case SDL_MOUSEMOTION:
-          if (ev.motion.state & SDL_BUTTON_LMASK) {
+          if (ev.motion.which != SDL_TOUCH_MOUSEID && (ev.motion.state & SDL_BUTTON_LMASK)) {
             yaw += ev.motion.xrel * 0.01f;
             pitch += ev.motion.yrel * 0.01f;
+          }
+          break;
+        case SDL_MOUSEWHEEL:
+          if (ev.wheel.which != SDL_TOUCH_MOUSEID) {
+            cam_dist = std::clamp(cam_dist - ev.wheel.y * 0.4f, 1.8f, 18.0f);
           }
           break;
         default:
@@ -539,16 +761,10 @@ int main(int, char **) {
       }
     }
 
-    int w = 0, h = 0;
-    SDL_GL_GetDrawableSize(window, &w, &h);
-    if (h <= 0) h = 1;
-    glViewport(0, 0, w, h);
+    glViewport(0, 0, dw, dh);
 
-    const Mat4 model = mat4_mul(mat4_rot_x(pitch), mat4_rot_y(yaw));
-    const Mat4 view = mat4_translate(0.0f, 0.0f, -5.0f);
-    const Mat4 proj = mat4_perspective(
-        1.0472f /* 60° */, (float)w / (float)h, 0.1f, 100.0f);
-    const Mat4 mvp = mat4_mul(mat4_mul(proj, view), model);
+    Mat4 model, mvp;
+    build_camera(dw, dh, yaw, pitch, cam_dist, model, mvp);
     float normal_mat[9];
     mat3_from_mat4(model, normal_mat);
 
@@ -564,7 +780,7 @@ int main(int, char **) {
     glDrawArrays(GL_TRIANGLES, 0, vert_count * 3);
     glBindVertexArray(0);
 
-    /* Destaque da face selecionada, por cima (polygon offset evita z-fight). */
+    /* Destaque das faces selecionadas, por cima (polygon offset evita z-fight). */
     if (sel_vert_count > 0) {
       glEnable(GL_POLYGON_OFFSET_FILL);
       glPolygonOffset(-1.0f, -1.0f);
@@ -575,9 +791,30 @@ int main(int, char **) {
       glDisable(GL_POLYGON_OFFSET_FILL);
     }
 
+    int mv = 0, me = 0, mf = 0;
+    bdroid_mesh_counts(mesh, &mv, &me, &mf);
+    char status_buf[64];
+    std::snprintf(status_buf,
+                  sizeof(status_buf),
+                  "%s V%d F%d S%d",
+                  kPrimitiveNames[current_primitive],
+                  mv,
+                  mf,
+                  bdroid_mesh_selected_count(mesh));
+
+    if (hud_notice[0] != '\0') {
+      if (SDL_GetTicks() < hud_notice_until) {
+        std::snprintf(status_buf, sizeof(status_buf), "%s", hud_notice);
+      } else {
+        hud_notice[0] = '\0';
+      }
+    }
+    hud.draw(dw, dh, hud_buttons, status_buf);
+
     SDL_GL_SwapWindow(window);
   }
 
+  hud.shutdown();
   bdroid_mesh_free(mesh);
   glDeleteBuffers(1, &vbo);
   glDeleteVertexArrays(1, &vao);
