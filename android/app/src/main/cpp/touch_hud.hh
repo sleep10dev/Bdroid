@@ -21,6 +21,21 @@ enum ToolId {
   TOOL_REDO,
   TOOL_PRIM,
   TOOL_EXPORT,
+  /* segunda página: transformações e ferramentas de malha */
+  TOOL_GRID,
+  TOOL_MONKEY,
+  TOOL_ROTATE,
+  TOOL_SCALE,
+  TOOL_MIRROR,
+  TOOL_SOLIDIFY,
+  TOOL_TRIANGULATE,
+  TOOL_WIREFRAME,
+  /* terceira página */
+  TOOL_SPIN,
+  TOOL_FLATTEN,
+  TOOL_IMPORT,
+  /* utilidade */
+  TOOL_PAGE,
   TOOL_COUNT
 };
 
@@ -235,51 +250,89 @@ void main() {
   }
 };
 
-inline std::vector<Button> build_layout(int w, int h, ToolId active_tool, bool can_undo, bool can_redo) {
+/* Ferramentas por página da barra inferior. A grade de botões é sempre de 8
+ * colunas, para o tamanho dos botões não mudar ao trocar de página. */
+constexpr int kBottomSlots = 8;
+constexpr int kHudPages = 3;
+
+inline const char *page_label(int page) {
+  static const char *kLabels[kHudPages] = {"P1", "P2", "P3"};
+  return kLabels[((page % kHudPages) + kHudPages) % kHudPages];
+}
+
+inline std::vector<Button> build_layout(int w,
+                                        int h,
+                                        ToolId active_tool,
+                                        bool can_undo,
+                                        bool can_redo,
+                                        int page) {
   std::vector<Button> out;
   const float min_dim = (float)(w < h ? w : h);
   const float margin = min_dim * 0.018f;
   const float gap = min_dim * 0.012f;
 
-  /* 8 ferramentas na barra inferior */
-  const ToolId bottom_ids[8] = {
+  /* Página 0: ferramentas de modelagem do M4. */
+  static const ToolId kPage0[kBottomSlots] = {
       TOOL_SELECT, TOOL_EXTRUDE, TOOL_INSET, TOOL_BEVEL,
       TOOL_MOVE,   TOOL_SUBDIV,  TOOL_SMOOTH, TOOL_DELETE,
   };
-  const char *bottom_labels[8] = {"SEL", "EXT", "INS", "BEV", "MOV", "SUB", "SMO", "DEL"};
+  static const char *kPage0Labels[kBottomSlots] = {
+      "SEL", "EXT", "INS", "BEV", "MOV", "SUB", "SMO", "DEL"};
+
+  /* Página 1: transformações por pivô e ferramentas de malha. */
+  static const ToolId kPage1[kBottomSlots] = {
+      TOOL_GRID,   TOOL_MONKEY, TOOL_ROTATE, TOOL_SCALE,
+      TOOL_MIRROR, TOOL_SOLIDIFY, TOOL_TRIANGULATE, TOOL_WIREFRAME,
+  };
+  static const char *kPage1Labels[kBottomSlots] = {
+      "GRD", "MON", "ROT", "SCL", "MIR", "SOL", "TRI", "NET"};
+
+  /* Página 2: revolução, achatamento e importação. */
+  static const ToolId kPage2[kBottomSlots] = {
+      TOOL_SPIN, TOOL_FLATTEN, TOOL_IMPORT, TOOL_COUNT, TOOL_COUNT, TOOL_COUNT, TOOL_COUNT, TOOL_COUNT};
+  static const char *kPage2Labels[kBottomSlots] = {
+      "SPN", "FLT", "IMP", "", "", "", "", ""};
+
+  const int safe_page = ((page % kHudPages) + kHudPages) % kHudPages;
+  const ToolId *ids = (safe_page == 1) ? kPage1 : (safe_page == 2) ? kPage2 : kPage0;
+  const char **labels =
+      (safe_page == 1) ? kPage1Labels : (safe_page == 2) ? kPage2Labels : kPage0Labels;
 
   const float usable_w = (float)w - margin * 2.0f;
-  const float bw = (usable_w - gap * 7.0f) / 8.0f;
+  const float bw = (usable_w - gap * (kBottomSlots - 1)) / kBottomSlots;
   const float bh = min_dim * 0.095f;
   const float by = (float)h - margin - bh;
 
-  for (int i = 0; i < 8; ++i) {
+  for (int i = 0; i < kBottomSlots; ++i) {
+    if (ids[i] == TOOL_COUNT) {
+      continue;
+    }
     Button b{};
-    b.id = bottom_ids[i];
-    b.label = bottom_labels[i];
+    b.id = ids[i];
+    b.label = labels[i];
     b.x = margin + i * (bw + gap);
     b.y = by;
     b.w = bw;
     b.h = bh;
-    b.active = (bottom_ids[i] == active_tool);
+    b.active = (ids[i] == active_tool);
     b.enabled = true;
-    b.accent_danger = (bottom_ids[i] == TOOL_DELETE);
+    b.accent_danger = (ids[i] == TOOL_DELETE);
     out.push_back(b);
   }
 
-  /* 4 utilidades no topo direito: UND, RED, PRM, EXP */
+  /* 5 utilidades no topo direito: UND, RED, PRM, EXP, PAG */
   const float uw = min_dim * 0.12f;
   const float uh = min_dim * 0.075f;
   const float uy = margin;
-  const ToolId top_ids[4] = {TOOL_UNDO, TOOL_REDO, TOOL_PRIM, TOOL_EXPORT};
-  const char *top_labels[4] = {"UND", "RED", "PRM", "EXP"};
-  const bool top_enabled[4] = {can_undo, can_redo, true, true};
+  const ToolId top_ids[5] = {TOOL_UNDO, TOOL_REDO, TOOL_PRIM, TOOL_EXPORT, TOOL_PAGE};
+  const char *top_labels[5] = {"UND", "RED", "PRM", "EXP", page_label(safe_page)};
+  const bool top_enabled[5] = {can_undo, can_redo, true, true, true};
 
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < 5; ++i) {
     Button b{};
     b.id = top_ids[i];
     b.label = top_labels[i];
-    b.x = (float)w - margin - (4 - i) * uw - (3 - i) * gap;
+    b.x = (float)w - margin - (5 - i) * uw - (4 - i) * gap;
     b.y = uy;
     b.w = uw;
     b.h = uh;

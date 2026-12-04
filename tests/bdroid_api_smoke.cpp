@@ -9,7 +9,9 @@
 
 #include "bdroid_api.hh"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 
@@ -68,6 +70,56 @@ void report(const char *label, BdroidMesh *mesh)
       has_bounds ? bb_max[0] : 0.0f,
       has_bounds ? bb_max[1] : 0.0f,
       has_bounds ? bb_max[2] : 0.0f);
+}
+
+/**
+ * Medida de "achatamento" usada no teste do `flatten`: determinante da matriz
+ * de covariância dos vértices dividido pelo cubo do traço. Vale ~0 quando
+ * todos os vértices estão no mesmo plano e é invariante a rotação — olhar só
+ * para a extensão em Z falharia se o plano de melhor ajuste não fosse o XY.
+ *
+ * `bdroid_mesh_triangles` entrega 6 floats por vértice (posição + normal), por
+ * isso o passo de 6.
+ */
+double planarity_ratio(BdroidMesh *mesh)
+{
+  const int tris = std::min(bdroid_mesh_triangle_count(mesh), kMaxTris);
+  if (tris <= 0) {
+    return 0.0;
+  }
+  const int got = bdroid_mesh_triangles(mesh, g_tri_buffer, tris);
+  if (got <= 0) {
+    return 0.0;
+  }
+
+  const size_t n = (size_t)got * 3;
+  double center[3] = {0.0, 0.0, 0.0};
+  for (size_t i = 0; i < n; i++) {
+    for (int k = 0; k < 3; k++) {
+      center[k] += g_tri_buffer[i * 6 + k];
+    }
+  }
+  for (int k = 0; k < 3; k++) {
+    center[k] /= (double)n;
+  }
+
+  double cov[3][3] = {};
+  for (size_t i = 0; i < n; i++) {
+    const double d[3] = {g_tri_buffer[i * 6 + 0] - center[0],
+                         g_tri_buffer[i * 6 + 1] - center[1],
+                         g_tri_buffer[i * 6 + 2] - center[2]};
+    for (int a = 0; a < 3; a++) {
+      for (int b = 0; b < 3; b++) {
+        cov[a][b] += d[a] * d[b];
+      }
+    }
+  }
+
+  const double det = cov[0][0] * (cov[1][1] * cov[2][2] - cov[1][2] * cov[2][1]) -
+                     cov[0][1] * (cov[1][0] * cov[2][2] - cov[1][2] * cov[2][0]) +
+                     cov[0][2] * (cov[1][0] * cov[2][1] - cov[1][1] * cov[2][0]);
+  const double trace = cov[0][0] + cov[1][1] + cov[2][2];
+  return (trace > 0.0) ? det / (trace * trace * trace) : 0.0;
 }
 
 }  // namespace
@@ -228,6 +280,179 @@ BDROID_EXPORT void bdroid_api_smoke()
                   has_object ? 1 : 0);
   BDROID_CHECK(has_object);
   BDROID_CHECK(obj_verts == 8 && obj_normals == 8 && obj_faces == 6);
+#endif
+
+  /* --- primitivas novas (M3.1) --- */
+  bdroid_mesh_clear(mesh);
+  bdroid_mesh_primitive_grid(mesh, 3, 3, 2.0f);
+  int gv = 0, ge = 0, gf = 0;
+  bdroid_mesh_counts(mesh, &gv, &ge, &gf);
+  BDROID_LOG_INFO("[api] grid: v=%d e=%d f=%d", gv, ge, gf);
+  BDROID_CHECK(gv == 16 && gf == 9);
+
+  bdroid_mesh_clear(mesh);
+  bdroid_mesh_primitive_monkey(mesh, 2.0f);
+  bdroid_mesh_counts(mesh, &gv, &ge, &gf);
+  BDROID_LOG_INFO("[api] monkey: v=%d e=%d f=%d", gv, ge, gf);
+  BDROID_CHECK(gv > 400 && gf > 400);
+
+  /* --- pivô + escala + rotação --- */
+  bdroid_mesh_clear(mesh);
+  bdroid_mesh_clear_history(mesh);
+  bdroid_mesh_primitive_cube(mesh, 2.0f);
+  bdroid_mesh_select_all(mesh, 1);
+
+  float pivot[3] = {9.0f, 9.0f, 9.0f};
+  BDROID_CHECK(bdroid_mesh_selection_center(mesh, pivot) == 1);
+  BDROID_CHECK(std::fabs(pivot[0]) < 1e-5f && std::fabs(pivot[1]) < 1e-5f &&
+               std::fabs(pivot[2]) < 1e-5f);
+
+  BDROID_CHECK(bdroid_mesh_scale_selected(mesh, 0.5f) == 1);
+  float bb_min[3], bb_max[3];
+  BDROID_CHECK(bdroid_mesh_bounds(mesh, bb_min, bb_max) == 1);
+  BDROID_LOG_INFO("[api] scale 0.5: bounds=[%.2f,%.2f,%.2f]..[%.2f,%.2f,%.2f]",
+                  bb_min[0], bb_min[1], bb_min[2], bb_max[0], bb_max[1], bb_max[2]);
+  BDROID_CHECK(std::fabs(bb_max[0] - 0.5f) < 1e-4f && std::fabs(bb_min[0] + 0.5f) < 1e-4f);
+
+  BDROID_CHECK(bdroid_mesh_rotate_selected(mesh, 0.7853981f /* 45° */, 2) == 1);
+  BDROID_CHECK(bdroid_mesh_bounds(mesh, bb_min, bb_max) == 1);
+  BDROID_LOG_INFO("[api] rotate 45 z: bounds=[%.2f,%.2f,%.2f]..[%.2f,%.2f,%.2f]",
+                  bb_min[0], bb_min[1], bb_min[2], bb_max[0], bb_max[1], bb_max[2]);
+  BDROID_CHECK(std::fabs(bb_max[0] - 0.7071f) < 1e-2f);
+
+  /* --- espelhamento (grade 3x3 não tem vértice no plano X=0) --- */
+  bdroid_mesh_clear(mesh);
+  bdroid_mesh_primitive_grid(mesh, 3, 3, 2.0f);
+  bdroid_mesh_select_all(mesh, 1);
+  BDROID_CHECK(bdroid_mesh_mirror_selected(mesh, 0, 0.0f) == 1);
+  bdroid_mesh_counts(mesh, &gv, &ge, &gf);
+  BDROID_LOG_INFO("[api] mirror x: v=%d e=%d f=%d", gv, ge, gf);
+  BDROID_CHECK(gv == 32 && gf == 18);
+
+  /* --- solidify --- */
+  bdroid_mesh_clear(mesh);
+  bdroid_mesh_primitive_cube(mesh, 2.0f);
+  bdroid_mesh_select_all(mesh, 1);
+  BDROID_CHECK(bdroid_mesh_solidify_selected(mesh, 0.2f) == 1);
+  bdroid_mesh_counts(mesh, &gv, &ge, &gf);
+  BDROID_LOG_INFO("[api] solidify 0.2: v=%d e=%d f=%d sel=%d",
+                  gv, ge, gf, bdroid_mesh_selected_count(mesh));
+  BDROID_CHECK(gf == 12 && gv == 16);
+
+  /* --- triangulate --- */
+  bdroid_mesh_clear(mesh);
+  bdroid_mesh_primitive_grid(mesh, 3, 3, 2.0f);
+  bdroid_mesh_select_all(mesh, 1);
+  BDROID_CHECK(bdroid_mesh_triangulate_selected(mesh) == 1);
+  bdroid_mesh_counts(mesh, &gv, &ge, &gf);
+  BDROID_LOG_INFO("[api] triangulate: v=%d e=%d f=%d", gv, ge, gf);
+  BDROID_CHECK(gf == 18);
+
+  /* --- wireframe --- */
+  bdroid_mesh_clear(mesh);
+  bdroid_mesh_primitive_cube(mesh, 2.0f);
+  bdroid_mesh_select_all(mesh, 1);
+  BDROID_CHECK(bdroid_mesh_wireframe_selected(mesh, 0.05f) == 1);
+  bdroid_mesh_counts(mesh, &gv, &ge, &gf);
+  BDROID_LOG_INFO("[api] wireframe: v=%d e=%d f=%d", gv, ge, gf);
+  BDROID_CHECK(gf > 6 && gv > 8);
+
+  /* --- spin (revolução de uma grade em torno de Z) --- */
+  bdroid_mesh_clear(mesh);
+  bdroid_mesh_primitive_grid(mesh, 3, 3, 2.0f);
+  bdroid_mesh_select_all(mesh, 1);
+  BDROID_CHECK(bdroid_mesh_spin_selected(mesh, 6.2831853f, 12, 2) == 1);
+  bdroid_mesh_counts(mesh, &gv, &ge, &gf);
+  BDROID_LOG_INFO("[api] spin 360: v=%d e=%d f=%d", gv, ge, gf);
+  BDROID_CHECK(gf > 9 && gv > 16);
+
+  /* --- flatten (cubo: os vértices devem ficar coplanares) ---
+   * O plano de melhor ajuste de um cubo é degenerado, então em vez de olhar
+   * para a extensão em Z medimos o quanto a nuvem ficou plana. */
+  bdroid_mesh_clear(mesh);
+  bdroid_mesh_primitive_cube(mesh, 2.0f);
+  bdroid_mesh_select_all(mesh, 1);
+  const double ratio_before = planarity_ratio(mesh);
+  BDROID_CHECK(bdroid_mesh_flatten_selected(mesh, 1.0f) == 1);
+  const double ratio_after = planarity_ratio(mesh);
+  BDROID_LOG_INFO("[api] flatten: planarity %.4f -> %.3e", ratio_before, ratio_after);
+  BDROID_CHECK(ratio_before > 0.01);
+  BDROID_CHECK(ratio_after < 1e-6);
+
+  /* --- exportação STL / GLB e importação OBJ (só no host) --- */
+#if !defined(__ANDROID__)
+  bdroid_mesh_clear(mesh);
+  bdroid_mesh_primitive_cube(mesh, 2.0f);
+
+  const char *stl_path = "bdroid_export_test.stl";
+  BDROID_CHECK(bdroid_mesh_export_stl(mesh, stl_path, "teste") == 1);
+  {
+    std::ifstream stl(stl_path, std::ios::binary | std::ios::ate);
+    BDROID_CHECK(stl.good());
+    const std::streamoff size = stl.tellg();
+    stl.seekg(80, std::ios::beg);
+    uint32_t tris = 0;
+    stl.read(reinterpret_cast<char *>(&tris), sizeof(tris));
+    stl.close();
+    std::remove(stl_path);
+    BDROID_LOG_INFO("[api] export stl: tris=%u bytes=%lld", tris, (long long)size);
+    BDROID_CHECK(tris == 12);
+    BDROID_CHECK(size == (std::streamoff)(84 + 50 * 12));
+  }
+
+  const char *glb_path = "bdroid_export_test.glb";
+  BDROID_CHECK(bdroid_mesh_export_glb(mesh, glb_path, "teste") == 1);
+  {
+    std::ifstream glb(glb_path, std::ios::binary | std::ios::ate);
+    BDROID_CHECK(glb.good());
+    const std::streamoff size = glb.tellg();
+    glb.seekg(0, std::ios::beg);
+    uint32_t header[3] = {0, 0, 0};
+    glb.read(reinterpret_cast<char *>(header), sizeof(header));
+    uint32_t json_len = 0, json_type = 0;
+    glb.read(reinterpret_cast<char *>(&json_len), sizeof(json_len));
+    glb.read(reinterpret_cast<char *>(&json_type), sizeof(json_type));
+    std::string json(json_len, '\0');
+    glb.read(&json[0], (std::streamsize)json_len);
+    glb.close();
+    std::remove(glb_path);
+    BDROID_LOG_INFO("[api] export glb: bytes=%lld magic=%08x v=%u total=%u json=%u",
+                    (long long)size,
+                    header[0],
+                    header[1],
+                    header[2],
+                    json_len);
+    BDROID_CHECK(header[0] == 0x46546C67u);
+    BDROID_CHECK(header[1] == 2);
+    BDROID_CHECK((std::streamoff)header[2] == size);
+    BDROID_CHECK(json_type == 0x4E4F534Au);
+    BDROID_CHECK(json.find("\"POSITION\"") != std::string::npos);
+    BDROID_CHECK(json.find("\"indices\"") != std::string::npos);
+  }
+
+  /* Importação: 5 vértices, 1 quad + 1 triângulo; importa duas vezes para
+   * conferir que a geometria é acrescentada, não substituída. */
+  const char *obj_in_path = "bdroid_import_test.obj";
+  {
+    std::ofstream obj_in(obj_in_path);
+    obj_in << "# teste de importacao\n"
+           << "v -1 -1 0\n"
+           << "v  1 -1 0\n"
+           << "v  1  1 0\n"
+           << "v -1  1 0\n"
+           << "v  0  0 1\n"
+           << "f 1 2 3 4\n"
+           << "f 1/1/1 2/2/2 5/3/3\n";
+  }
+  bdroid_mesh_clear(mesh);
+  BDROID_CHECK(bdroid_mesh_import_obj(mesh, obj_in_path) == 2);
+  bdroid_mesh_counts(mesh, &gv, &ge, &gf);
+  BDROID_LOG_INFO("[api] import obj: v=%d e=%d f=%d", gv, ge, gf);
+  BDROID_CHECK(gv == 5 && gf == 2);
+  BDROID_CHECK(bdroid_mesh_import_obj(mesh, obj_in_path) == 2);
+  bdroid_mesh_counts(mesh, &gv, &ge, &gf);
+  BDROID_CHECK(gv == 10 && gf == 4);
+  std::remove(obj_in_path);
 #endif
 
   bdroid_mesh_free(mesh);

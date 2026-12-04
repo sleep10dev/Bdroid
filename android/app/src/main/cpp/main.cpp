@@ -275,9 +275,18 @@ static GLuint compile_shader(GLenum type, const char *src) {
 static const int kMaxTris = 20000;
 static float g_triangles[kMaxTris * 6 * 3];
 
-enum Primitive { PRIM_CUBE, PRIM_ICOSPHERE, PRIM_UVSPHERE, PRIM_CONE, PRIM_CIRCLE, PRIM_COUNT };
+enum Primitive {
+  PRIM_CUBE,
+  PRIM_ICOSPHERE,
+  PRIM_UVSPHERE,
+  PRIM_CONE,
+  PRIM_CIRCLE,
+  PRIM_GRID,
+  PRIM_MONKEY,
+  PRIM_COUNT
+};
 
-static const char *kPrimitiveNames[PRIM_COUNT] = {"CUBO", "ICO", "UV", "CONE", "CIRC"};
+static const char *kPrimitiveNames[PRIM_COUNT] = {"CUBO", "ICO", "UV", "CONE", "CIRC", "GRID", "MONO"};
 
 static void build_primitive(BdroidMesh *mesh, int which) {
   bdroid_mesh_clear(mesh);
@@ -296,6 +305,12 @@ static void build_primitive(BdroidMesh *mesh, int which) {
       break;
     case PRIM_CIRCLE:
       bdroid_mesh_primitive_circle(mesh, 24, 1.2f, 1);
+      break;
+    case PRIM_GRID:
+      bdroid_mesh_primitive_grid(mesh, 4, 4, 2.0f);
+      break;
+    case PRIM_MONKEY:
+      bdroid_mesh_primitive_monkey(mesh, 2.0f);
       break;
     default:
       break;
@@ -422,8 +437,27 @@ int main(int, char **) {
 
   float yaw = 0.6f, pitch = -0.3f, cam_dist = 5.0f;
   bdroid_hud::ToolId active_tool = bdroid_hud::TOOL_EXTRUDE;
+  int hud_page = 0;
   char hud_notice[64] = "";
   Uint32 hud_notice_until = 0;
+
+  /* Ferramentas que agem com um toque só (sem arrastar). */
+  auto is_instant_tool = [](bdroid_hud::ToolId tool) {
+    switch (tool) {
+      case bdroid_hud::TOOL_SUBDIV:
+      case bdroid_hud::TOOL_SMOOTH:
+      case bdroid_hud::TOOL_DELETE:
+      case bdroid_hud::TOOL_MIRROR:
+      case bdroid_hud::TOOL_SOLIDIFY:
+      case bdroid_hud::TOOL_TRIANGULATE:
+      case bdroid_hud::TOOL_WIREFRAME:
+      case bdroid_hud::TOOL_SPIN:
+      case bdroid_hud::TOOL_FLATTEN:
+        return true;
+      default:
+        return false;
+    }
+  };
 
   auto apply_drag_tool = [&](bdroid_hud::ToolId tool, float amount) {
     switch (tool) {
@@ -435,6 +469,10 @@ int main(int, char **) {
         return bdroid_mesh_bevel_selected(mesh, std::max(0.01f, amount), 2) != 0;
       case bdroid_hud::TOOL_MOVE:
         return bdroid_mesh_move_selected_normal(mesh, amount) != 0;
+      case bdroid_hud::TOOL_ROTATE:
+        return bdroid_mesh_rotate_selected(mesh, amount, 2) != 0;
+      case bdroid_hud::TOOL_SCALE:
+        return bdroid_mesh_scale_selected(mesh, std::clamp(amount, 0.05f, 20.0f)) != 0;
       default:
         return false;
     }
@@ -448,12 +486,36 @@ int main(int, char **) {
       return false;
     }
     int ok = 0;
-    if (tool == bdroid_hud::TOOL_SUBDIV) {
-      ok = bdroid_mesh_subdivide_selected(mesh, 1);
-    } else if (tool == bdroid_hud::TOOL_SMOOTH) {
-      ok = bdroid_mesh_smooth_selected(mesh, 0.5f);
-    } else if (tool == bdroid_hud::TOOL_DELETE) {
-      ok = bdroid_mesh_delete_selected(mesh);
+    switch (tool) {
+      case bdroid_hud::TOOL_SUBDIV:
+        ok = bdroid_mesh_subdivide_selected(mesh, 1);
+        break;
+      case bdroid_hud::TOOL_SMOOTH:
+        ok = bdroid_mesh_smooth_selected(mesh, 0.5f);
+        break;
+      case bdroid_hud::TOOL_DELETE:
+        ok = bdroid_mesh_delete_selected(mesh);
+        break;
+      case bdroid_hud::TOOL_MIRROR:
+        ok = bdroid_mesh_mirror_selected(mesh, 0, 1e-4f);
+        break;
+      case bdroid_hud::TOOL_SOLIDIFY:
+        ok = bdroid_mesh_solidify_selected(mesh, 0.15f);
+        break;
+      case bdroid_hud::TOOL_TRIANGULATE:
+        ok = bdroid_mesh_triangulate_selected(mesh);
+        break;
+      case bdroid_hud::TOOL_WIREFRAME:
+        ok = bdroid_mesh_wireframe_selected(mesh, 0.03f);
+        break;
+      case bdroid_hud::TOOL_SPIN:
+        ok = bdroid_mesh_spin_selected(mesh, 6.2831853f, 12, 2);
+        break;
+      case bdroid_hud::TOOL_FLATTEN:
+        ok = bdroid_mesh_flatten_selected(mesh, 1.0f);
+        break;
+      default:
+        break;
     }
     if (!ok) {
       bdroid_mesh_undo(mesh);
@@ -489,14 +551,35 @@ int main(int, char **) {
       case bdroid_hud::TOOL_INSET:
       case bdroid_hud::TOOL_BEVEL:
       case bdroid_hud::TOOL_MOVE:
+      case bdroid_hud::TOOL_ROTATE:
+      case bdroid_hud::TOOL_SCALE:
         active_tool = id;
+        break;
+      case bdroid_hud::TOOL_GRID:
+      case bdroid_hud::TOOL_MONKEY:
+        current_primitive =
+            (id == bdroid_hud::TOOL_GRID) ? PRIM_GRID : PRIM_MONKEY;
+        bdroid_mesh_clear_history(mesh);
+        bdroid_mesh_select_clear(mesh);
+        build_primitive(mesh, current_primitive);
+        upload_mesh();
+        upload_selection();
         break;
       case bdroid_hud::TOOL_SUBDIV:
       case bdroid_hud::TOOL_SMOOTH:
       case bdroid_hud::TOOL_DELETE:
+      case bdroid_hud::TOOL_MIRROR:
+      case bdroid_hud::TOOL_SOLIDIFY:
+      case bdroid_hud::TOOL_TRIANGULATE:
+      case bdroid_hud::TOOL_WIREFRAME:
+      case bdroid_hud::TOOL_SPIN:
+      case bdroid_hud::TOOL_FLATTEN:
         if (!apply_instant_tool(id)) {
           active_tool = id;
         }
+        break;
+      case bdroid_hud::TOOL_PAGE:
+        hud_page = (hud_page + 1) % bdroid_hud::kHudPages;
         break;
       case bdroid_hud::TOOL_UNDO:
         if (bdroid_mesh_undo(mesh)) {
@@ -518,7 +601,7 @@ int main(int, char **) {
         upload_mesh();
         upload_selection();
         break;
-      case bdroid_hud::TOOL_EXPORT: {
+      case bdroid_hud::TOOL_IMPORT: {
         char path[1024];
 #ifdef __ANDROID__
         const char *dir = SDL_AndroidGetExternalStoragePath();
@@ -531,12 +614,45 @@ int main(int, char **) {
           std::snprintf(path, sizeof(path), "bdroid_model.obj");
         }
 
-        if (bdroid_mesh_export_obj(mesh, path, "bdroid_mesh") != 0) {
-          SDL_Log("Bdroid: OBJ exportado para %s", path);
-          std::snprintf(hud_notice, sizeof(hud_notice), "OBJ SALVO");
+        const int faces = bdroid_mesh_import_obj(mesh, path);
+        if (faces > 0) {
+          SDL_Log("Bdroid: OBJ importado de %s (%d faces)", path, faces);
+          upload_mesh();
+          upload_selection();
+          std::snprintf(hud_notice, sizeof(hud_notice), "OBJ IMP");
         } else {
-          SDL_Log("Bdroid: falha ao exportar OBJ em %s", path);
-          std::snprintf(hud_notice, sizeof(hud_notice), "FALHA OBJ");
+          SDL_Log("Bdroid: falha ao importar OBJ de %s", path);
+          std::snprintf(hud_notice, sizeof(hud_notice), "FALHA IMP");
+        }
+        hud_notice_until = SDL_GetTicks() + 3000;
+        break;
+      }
+      case bdroid_hud::TOOL_EXPORT: {
+        char dir_path[1024];
+        char obj_path[1100], stl_path[1100], glb_path[1100];
+#ifdef __ANDROID__
+        const char *dir = SDL_AndroidGetExternalStoragePath();
+#else
+        const char *dir = nullptr;
+#endif
+        if (dir != nullptr && dir[0] != '\0') {
+          std::snprintf(dir_path, sizeof(dir_path), "%s", dir);
+        } else {
+          std::snprintf(dir_path, sizeof(dir_path), ".");
+        }
+        std::snprintf(obj_path, sizeof(obj_path), "%s/bdroid_model.obj", dir_path);
+        std::snprintf(stl_path, sizeof(stl_path), "%s/bdroid_model.stl", dir_path);
+        std::snprintf(glb_path, sizeof(glb_path), "%s/bdroid_model.glb", dir_path);
+
+        const int ok_obj = bdroid_mesh_export_obj(mesh, obj_path, "bdroid_mesh");
+        const int ok_stl = bdroid_mesh_export_stl(mesh, stl_path, "bdroid_mesh");
+        const int ok_glb = bdroid_mesh_export_glb(mesh, glb_path, "bdroid_mesh");
+        SDL_Log("Bdroid: export OBJ=%d STL=%d GLB=%d em %s",
+                ok_obj, ok_stl, ok_glb, dir_path);
+        if (ok_obj && ok_stl && ok_glb) {
+          std::snprintf(hud_notice, sizeof(hud_notice), "OBJ STL GLB");
+        } else {
+          std::snprintf(hud_notice, sizeof(hud_notice), "FALHA EXP");
         }
         hud_notice_until = SDL_GetTicks() + 3000;
         break;
@@ -553,8 +669,12 @@ int main(int, char **) {
     SDL_GL_GetDrawableSize(window, &dw, &dh);
     if (dh <= 0) dh = 1;
 
-    const auto hud_buttons = bdroid_hud::build_layout(
-        dw, dh, active_tool, bdroid_mesh_can_undo(mesh) != 0, bdroid_mesh_can_redo(mesh) != 0);
+    const auto hud_buttons = bdroid_hud::build_layout(dw,
+                                                      dh,
+                                                      active_tool,
+                                                      bdroid_mesh_can_undo(mesh) != 0,
+                                                      bdroid_mesh_can_redo(mesh) != 0,
+                                                      hud_page);
 
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
@@ -611,9 +731,7 @@ int main(int, char **) {
               bdroid_mesh_face_select(mesh, f, paint_sel_value);
               upload_selection();
               touch_mode = TOUCH_PAINT_SELECT;
-            } else if (active_tool == bdroid_hud::TOOL_SUBDIV ||
-                       active_tool == bdroid_hud::TOOL_SMOOTH ||
-                       active_tool == bdroid_hud::TOOL_DELETE) {
+            } else if (is_instant_tool(active_tool)) {
               if (bdroid_mesh_selected_count(mesh) == 0) {
                 bdroid_mesh_face_select(mesh, f, 1);
               }
@@ -678,6 +796,12 @@ int main(int, char **) {
                 amount = std::max(0.02f, std::fabs(dy) * 1.5f + dx * 0.5f);
               } else if (active_tool == bdroid_hud::TOOL_BEVEL) {
                 amount = std::max(0.01f, std::fabs(dy) * 0.9f + std::fabs(dx) * 0.4f);
+              } else if (active_tool == bdroid_hud::TOOL_ROTATE) {
+                /* Arrastar na horizontal gira a seleção em torno de Z. */
+                amount = dx * 3.0f;
+              } else if (active_tool == bdroid_hud::TOOL_SCALE) {
+                /* Arrastar para cima amplia, para baixo reduz (fator > 0). */
+                amount = std::exp(-dy * 2.5f);
               }
               if (bdroid_mesh_restore_undo_peek(mesh)) {
                 if (apply_drag_tool(active_tool, amount)) {
@@ -718,6 +842,8 @@ int main(int, char **) {
               if (active_tool == bdroid_hud::TOOL_INSET) def_amount = 0.2f;
               else if (active_tool == bdroid_hud::TOOL_BEVEL) def_amount = 0.1f;
               else if (active_tool == bdroid_hud::TOOL_MOVE) def_amount = 0.25f;
+              else if (active_tool == bdroid_hud::TOOL_ROTATE) def_amount = 0.2618f; /* 15° */
+              else if (active_tool == bdroid_hud::TOOL_SCALE) def_amount = 1.25f;
 
               if (bdroid_mesh_restore_undo_peek(mesh) && apply_drag_tool(active_tool, def_amount)) {
                 drag_preview_applied = true;

@@ -42,6 +42,10 @@ int bdroid_mesh_primitive_circle(BdroidMesh *mesh,
                                  int segments,
                                  float radius,
                                  int cap_ends);
+/** Grade plana no plano XY (`create_grid`), centrada na origem. */
+int bdroid_mesh_primitive_grid(BdroidMesh *mesh, int x_segments, int y_segments, float size);
+/** Suzanne (`create_monkey`), escalada por `size`. */
+int bdroid_mesh_primitive_monkey(BdroidMesh *mesh, float size);
 
 /* -------- consulta -------- */
 
@@ -155,6 +159,59 @@ int bdroid_mesh_smooth_selected(BdroidMesh *mesh, float factor);
 /** Remove as faces selecionadas (`delete`, contexto `DEL_FACES`). */
 int bdroid_mesh_delete_selected(BdroidMesh *mesh);
 
+/* -------- pivô e transformações sobre a seleção -------- */
+
+/**
+ * Centro médio das faces selecionadas. Sem seleção, devolve o centro da
+ * caixa da malha inteira.
+ *
+ * \return 1 se havia seleção; 0 se o centro veio da malha toda (ou se ela
+ *         estiver vazia, caso em que `r_center` fica em zero).
+ */
+int bdroid_mesh_selection_center(const BdroidMesh *mesh, float r_center[3]);
+
+/**
+ * Gira os vértices das faces selecionadas em torno do centro da seleção.
+ *
+ * \param angle_rad: ângulo em radianos.
+ * \param axis: 0 = X, 1 = Y, 2 = Z.
+ */
+int bdroid_mesh_rotate_selected(BdroidMesh *mesh, float angle_rad, int axis);
+
+/** Escala uniformemente os vértices da seleção em torno do centro dela. */
+int bdroid_mesh_scale_selected(BdroidMesh *mesh, float factor);
+
+/**
+ * Duplica a seleção espelhada no plano central do objeto (`mirror`), soldando
+ * os vértices a menos de `merge_dist` do plano.
+ *
+ * \param axis: 0 = X, 1 = Y, 2 = Z.
+ */
+int bdroid_mesh_mirror_selected(BdroidMesh *mesh, int axis, float merge_dist);
+
+/* -------- ferramentas adicionais (segunda página do HUD) -------- */
+
+/** Dá espessura à região selecionada (`solidify`), criando uma casca fechada. */
+int bdroid_mesh_solidify_selected(BdroidMesh *mesh, float thickness);
+
+/** Triangula as faces selecionadas (`triangulate`, BEAUTY nos quads e n-gons). */
+int bdroid_mesh_triangulate_selected(BdroidMesh *mesh);
+
+/** Converte as faces selecionadas em treliça (`wireframe`). */
+int bdroid_mesh_wireframe_selected(BdroidMesh *mesh, float thickness);
+
+/**
+ * Revolve a seleção em torno de um eixo que passa pelo centro dela (`spin`).
+ *
+ * \param angle_rad: ângulo total da revolução (2π = volta completa).
+ * \param steps: número de passos (mínimo 2).
+ * \param axis: 0 = X, 1 = Y, 2 = Z.
+ */
+int bdroid_mesh_spin_selected(BdroidMesh *mesh, float angle_rad, int steps, int axis);
+
+/** Achata a seleção no plano que melhor se ajusta a ela (`flatten`). */
+int bdroid_mesh_flatten_selected(BdroidMesh *mesh, float factor);
+
 /* -------- exportação -------- */
 
 /**
@@ -168,6 +225,37 @@ int bdroid_mesh_delete_selected(BdroidMesh *mesh);
  *         puder ser aberto.
  */
 int bdroid_mesh_export_obj(const BdroidMesh *mesh, const char *path, const char *object_name);
+
+/**
+ * Exporta a malha para STL binário (12 triângulos por cubo), com a normal de
+ * cada triângulo. É o formato que os slicers de impressão 3D esperam.
+ *
+ * \return 1 em caso de sucesso; 0 se a malha estiver vazia ou o arquivo não
+ *         puder ser aberto.
+ */
+int bdroid_mesh_export_stl(const BdroidMesh *mesh, const char *path, const char *solid_name);
+
+/**
+ * Exporta a malha para glTF 2.0 binário (`.glb`), com POSITION, NORMAL e
+ * índices de 32 bits, pronto para visualizadores web (three.js, model-viewer).
+ * Não depende de nenhuma biblioteca externa.
+ *
+ * \return 1 em caso de sucesso; 0 se a malha estiver vazia ou o arquivo não
+ *         puder ser aberto.
+ */
+int bdroid_mesh_export_glb(const BdroidMesh *mesh, const char *path, const char *name);
+
+/* -------- importação -------- */
+
+/**
+ * Lê um Wavefront OBJ (apenas `v` e `f`; `vn`, `vt`, grupos e materiais são
+ * ignorados) e **acrescenta** a geometria à malha. Índices negativos do OBJ
+ * são suportados.
+ *
+ * \return número de faces importadas; 0 se o arquivo não abrir ou não tiver
+ *         nenhuma face válida.
+ */
+int bdroid_mesh_import_obj(BdroidMesh *mesh, const char *path);
 
 #ifdef __cplusplus
 } /* extern "C" */

@@ -3,6 +3,10 @@
 Roteiro incremental. Cada marco gera algo **que roda no celular** — nada de
 "compilar tudo e ver no fim". A ordem foi escolhida para reduzir risco cedo.
 
+> **Estado em 2026-12-03:** M0–M2 e M4 concluídos; M3 entregue na parte de
+> intercâmbio (OBJ, STL, GLB e importação OBJ — **sem** `.blend`, que continua
+> no roteiro abaixo). Detalhes e próximos passos: `STATUS.md`.
+
 ---
 
 ## M0 — Ambiente + APK mínimo que abre no celular
@@ -51,12 +55,6 @@ com SDL2 e OpenGL ES 3, girando por toque.
 - Loader com `BLO_read_from_file` sobre `AssetLibrary` / filesystem Android
   (SAF — Storage Access Framework).
 - Exportar `.blend` e `.obj`/`.glb` (via `io`/`tinygltf`).
-
-**Feito antes do `.blend` (2026-12-03):** exportação **Wavefront OBJ** direta do
-BMesh (`bdroid_mesh_export_obj`, sem `blenloader`/DNA), com `v`, `vn` e
-`f v//vn`, disparada pelo botão `EXP` do HUD. Cobre o caso de uso de levar o
-modelo para um slicer/outro modelador sem arrastar o `blenloader` para o APK.
-Ainda faltam: importar OBJ/`.blend`, salvar `.blend` e exportar GLB.
 
 **Pronto quando:** abre `cena.blend` do desktop no celular e salva alterações.
 

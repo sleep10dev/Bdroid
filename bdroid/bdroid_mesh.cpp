@@ -12,14 +12,20 @@
 #include "bdroid_api.hh"
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 #include <cstdarg>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <vector>
 
 #include "BLI_array.hh"
 #include "BLI_math_geom_c.hh"
+#include "BLI_math_matrix_c.hh"
+#include "BLI_math_rotation_c.hh"
 #include "BLI_math_vector.hh"
 #include "bmesh.hh"
 #include "bmesh_construct.hh"
@@ -196,6 +202,45 @@ void select_faces_from_slot(BMesh *bm, BMOpSlot *slots_out, const char *slot_nam
   }
 }
 
+/** Igual a `select_faces_from_slot`, mas sem limpar a seleção existente. */
+void select_faces_from_slot_add(BMesh *bm, BMOpSlot *slots_out, const char *slot_name)
+{
+  BMOIter oiter;
+  for (BMFace *f = static_cast<BMFace *>(BMO_iter_new(&oiter, slots_out, slot_name, BM_FACE));
+       f != nullptr;
+       f = static_cast<BMFace *>(BMO_iter_step(&oiter)))
+  {
+    BM_elem_flag_enable(f, BM_ELEM_SELECT);
+  }
+}
+
+/** Eixo 0/1/2 -> caractere 'X'/'Y'/'Z' usado pelas funções de rotação. */
+char axis_char(int axis)
+{
+  return (axis == 1) ? 'Y' : (axis == 2) ? 'Z' : 'X';
+}
+
+/**
+ * Itera os triângulos de todas as faces, entregando os três `BMLoop *` de cada
+ * um. Centraliza a tesselação usada por STL/GLB (a mesma de `append_face_triangles`).
+ */
+template<typename Func> void for_each_triangle(BMesh *bm, Func fn)
+{
+  BMIter iter;
+  BMFace *f;
+  BM_ITER_MESH (f, &iter, bm, BM_FACES_OF_MESH) {
+    if (f->len < 3) {
+      continue;
+    }
+    Array<BMLoop *, BM_DEFAULT_NGON_STACK_SIZE> loops(f->len);
+    Array<std::array<uint, 3>, BM_DEFAULT_NGON_STACK_SIZE> indices(f->len - 2);
+    BM_face_calc_tessellation(f, false, loops.data(), reinterpret_cast<uint(*)[3]>(indices.data()));
+    for (int t = 0; t < f->len - 2; t++) {
+      fn(f, loops[indices[t][0]], loops[indices[t][1]], loops[indices[t][2]]);
+    }
+  }
+}
+
 }  // namespace
 
 /** \} */
@@ -316,6 +361,37 @@ int bdroid_mesh_primitive_circle(BdroidMesh *mesh, int segments, float radius, i
                 cap_ends ? 1 : 0,
                 0,
                 0)
+             ? 1
+             : 0;
+}
+
+int bdroid_mesh_primitive_grid(BdroidMesh *mesh, int x_segments, int y_segments, float size)
+{
+  float mat[4][4];
+  matrix_identity(mat);
+  return op_run(mesh->bm,
+                "create_grid matrix=%m4 x_segments=%i y_segments=%i size=%f calc_uvs=%b",
+                (float *)mat,
+                std::max(1, x_segments),
+                std::max(1, y_segments),
+                (double)size,
+                0)
+             ? 1
+             : 0;
+}
+
+int bdroid_mesh_primitive_monkey(BdroidMesh *mesh, float size)
+{
+  /* O `create_monkey` nasce com ~2 unidades de largura; a matriz de escala
+   * deixa o tamanho consistente com as outras primitivas. */
+  float mat[4][4];
+  unit_m4(mat);
+  const float scale = (size > 0.0f) ? size * 0.5f : 1.0f;
+  mat[0][0] = scale;
+  mat[1][1] = scale;
+  mat[2][2] = scale;
+  return op_run(
+             mesh->bm, "create_monkey matrix=%m4 calc_uvs=%b", (float *)mat, 0)
              ? 1
              : 0;
 }
@@ -899,6 +975,301 @@ int bdroid_mesh_delete_selected(BdroidMesh *mesh)
 /** \} */
 
 /* -------------------------------------------------------------------- */
+/** \name Pivô e transformações
+ * \{ */
+
+int bdroid_mesh_selection_center(const BdroidMesh *mesh, float r_center[3])
+{
+  BMesh *bm = const_cast<BMesh *>(mesh->bm);
+  float sum[3] = {0.0f, 0.0f, 0.0f};
+  int count = 0;
+  BMIter iter;
+  BMFace *f;
+  BM_ITER_MESH (f, &iter, bm, BM_FACES_OF_MESH) {
+    if (!BM_elem_flag_test(f, BM_ELEM_SELECT)) {
+      continue;
+    }
+    float center[3];
+    BM_face_calc_center_median(f, center);
+    add_v3_v3(sum, center);
+    count++;
+  }
+  if (count > 0) {
+    mul_v3_fl(sum, 1.0f / (float)count);
+    copy_v3_v3(r_center, sum);
+    return 1;
+  }
+
+  float bb_min[3], bb_max[3];
+  if (bdroid_mesh_bounds(mesh, bb_min, bb_max)) {
+    for (int i = 0; i < 3; i++) {
+      r_center[i] = (bb_min[i] + bb_max[i]) * 0.5f;
+    }
+  }
+  else {
+    zero_v3(r_center);
+  }
+  return 0;
+}
+
+int bdroid_mesh_rotate_selected(BdroidMesh *mesh, float angle_rad, int axis)
+{
+  BMesh *bm = mesh->bm;
+  float cent[3];
+  if (bdroid_mesh_selection_center(mesh, cent) == 0) {
+    return 0;
+  }
+  if (tag_selected_faces(bm, false, true) == 0) {
+    return 0;
+  }
+
+  float mat[4][4], space[4][4];
+  axis_angle_to_mat4_single(mat, axis_char(axis), angle_rad);
+  unit_m4(space);
+
+  const bool ok = op_run(bm,
+                         "rotate cent=%v matrix=%m4 verts=%hv space=%m4 use_shapekey=%b",
+                         cent,
+                         (float *)mat,
+                         (int)BM_ELEM_TAG,
+                         (float *)space,
+                         0);
+  BM_mesh_elem_hflag_disable_all(bm, BM_VERT, BM_ELEM_TAG, false);
+  return ok ? 1 : 0;
+}
+
+int bdroid_mesh_scale_selected(BdroidMesh *mesh, float factor)
+{
+  BMesh *bm = mesh->bm;
+  if (!(factor > 0.0f) || !std::isfinite(factor)) {
+    return 0;
+  }
+  float cent[3];
+  if (bdroid_mesh_selection_center(mesh, cent) == 0) {
+    return 0;
+  }
+  if (tag_selected_faces(bm, false, true) == 0) {
+    return 0;
+  }
+
+  /* T(cent) * S * T(-cent), sem precisar de matrizes temporárias: a translação
+   * já embute o pivô. */
+  float mat[4][4], space[4][4];
+  unit_m4(mat);
+  unit_m4(space);
+  mat[0][0] = mat[1][1] = mat[2][2] = factor;
+  mat[3][0] = cent[0] * (1.0f - factor);
+  mat[3][1] = cent[1] * (1.0f - factor);
+  mat[3][2] = cent[2] * (1.0f - factor);
+
+  const bool ok = op_run(bm,
+                         "transform matrix=%m4 verts=%hv space=%m4 use_shapekey=%b",
+                         (float *)mat,
+                         (int)BM_ELEM_TAG,
+                         (float *)space,
+                         0);
+  BM_mesh_elem_hflag_disable_all(bm, BM_VERT, BM_ELEM_TAG, false);
+  return ok ? 1 : 0;
+}
+
+int bdroid_mesh_mirror_selected(BdroidMesh *mesh, int axis, float merge_dist)
+{
+  BMesh *bm = mesh->bm;
+  if (tag_selected_faces(bm, true, true) == 0) {
+    return 0;
+  }
+
+  float mat[4][4];
+  unit_m4(mat);
+
+  BMOperator op;
+  if (!BMO_op_initf(bm,
+                    &op,
+                    BMO_FLAG_DEFAULTS,
+                    "mirror geom=%hef matrix=%m4 merge_dist=%f axis=%i mirror_u=%b "
+                    "mirror_v=%b mirror_udim=%b use_shapekey=%b",
+                    (int)BM_ELEM_TAG,
+                    (float *)mat,
+                    (double)std::max(0.0f, merge_dist),
+                    axis,
+                    0,
+                    0,
+                    0,
+                    0))
+  {
+    BM_mesh_elem_hflag_disable_all(bm, BM_VERT | BM_EDGE | BM_FACE, BM_ELEM_TAG, false);
+    return 0;
+  }
+  BMO_op_exec(bm, &op);
+  select_faces_from_slot(bm, op.slots_out, "geom.out");
+  BMO_op_finish(bm, &op);
+  BM_mesh_elem_hflag_disable_all(bm, BM_VERT | BM_EDGE | BM_FACE, BM_ELEM_TAG, false);
+  return 1;
+}
+
+/** \} */
+
+/* -------------------------------------------------------------------- */
+/** \name Ferramentas adicionais
+ * \{ */
+
+int bdroid_mesh_solidify_selected(BdroidMesh *mesh, float thickness)
+{
+  BMesh *bm = mesh->bm;
+  if (thickness == 0.0f) {
+    return 0;
+  }
+  if (tag_selected_faces(bm, false, false) == 0) {
+    return 0;
+  }
+
+  BMOperator op;
+  if (!BMO_op_initf(
+          bm, &op, BMO_FLAG_DEFAULTS, "solidify geom=%hf thickness=%f", (int)BM_ELEM_TAG, (double)thickness))
+  {
+    BM_mesh_elem_hflag_disable_all(bm, BM_FACE, BM_ELEM_TAG, false);
+    return 0;
+  }
+  BMO_op_exec(bm, &op);
+  /* A casca nova entra na seleção, junto com a região original. */
+  select_faces_from_slot_add(bm, op.slots_out, "geom.out");
+  BMO_op_finish(bm, &op);
+  BM_mesh_elem_hflag_disable_all(bm, BM_FACE, BM_ELEM_TAG, false);
+  return 1;
+}
+
+int bdroid_mesh_triangulate_selected(BdroidMesh *mesh)
+{
+  BMesh *bm = mesh->bm;
+  if (tag_selected_faces(bm, false, false) == 0) {
+    return 0;
+  }
+
+  BMOperator op;
+  if (!BMO_op_initf(bm,
+                    &op,
+                    BMO_FLAG_DEFAULTS,
+                    "triangulate faces=%hf quad_method=%i ngon_method=%i",
+                    (int)BM_ELEM_TAG,
+                    0 /* MOD_TRIANGULATE_QUAD_BEAUTY */,
+                    0 /* MOD_TRIANGULATE_NGON_BEAUTY */))
+  {
+    BM_mesh_elem_hflag_disable_all(bm, BM_FACE, BM_ELEM_TAG, false);
+    return 0;
+  }
+  BMO_op_exec(bm, &op);
+  select_faces_from_slot(bm, op.slots_out, "faces.out");
+  BMO_op_finish(bm, &op);
+  BM_mesh_elem_hflag_disable_all(bm, BM_FACE, BM_ELEM_TAG, false);
+  return 1;
+}
+
+int bdroid_mesh_wireframe_selected(BdroidMesh *mesh, float thickness)
+{
+  BMesh *bm = mesh->bm;
+  if (thickness <= 0.0f) {
+    return 0;
+  }
+  if (tag_selected_faces(bm, false, false) == 0) {
+    return 0;
+  }
+
+  BMOperator op;
+  if (!BMO_op_initf(bm,
+                    &op,
+                    BMO_FLAG_DEFAULTS,
+                    "wireframe faces=%hf thickness=%f offset=%f use_replace=%b "
+                    "use_boundary=%b use_even_offset=%b use_crease=%b crease_weight=%f "
+                    "use_relative_offset=%b material_offset=%i",
+                    (int)BM_ELEM_TAG,
+                    (double)thickness,
+                    (double)0.0f,
+                    1,
+                    1,
+                    1,
+                    0,
+                    (double)0.0f,
+                    0,
+                    0))
+  {
+    BM_mesh_elem_hflag_disable_all(bm, BM_FACE, BM_ELEM_TAG, false);
+    return 0;
+  }
+  BMO_op_exec(bm, &op);
+  select_faces_from_slot(bm, op.slots_out, "faces.out");
+  BMO_op_finish(bm, &op);
+  BM_mesh_elem_hflag_disable_all(bm, BM_FACE, BM_ELEM_TAG, false);
+  return 1;
+}
+
+int bdroid_mesh_spin_selected(BdroidMesh *mesh, float angle_rad, int steps, int axis)
+{
+  BMesh *bm = mesh->bm;
+  float cent[3];
+  if (bdroid_mesh_selection_center(mesh, cent) == 0) {
+    return 0;
+  }
+  if (tag_selected_faces(bm, true, true) == 0) {
+    return 0;
+  }
+
+  const int safe_steps = std::max(2, steps);
+  float axis_vec[3] = {0.0f, 0.0f, 0.0f};
+  axis_vec[std::clamp(axis, 0, 2)] = 1.0f;
+  const float dvec[3] = {0.0f, 0.0f, 0.0f};
+  const bool full_turn = std::fabs(std::fabs(angle_rad) - 6.28318530718f) < 1e-3f;
+
+  BMOperator op;
+  if (!BMO_op_initf(bm,
+                    &op,
+                    BMO_FLAG_DEFAULTS,
+                    "spin geom=%hef cent=%v axis=%v dvec=%v angle=%f steps=%i "
+                    "use_merge=%b use_normal_flip=%b use_duplicate=%b",
+                    (int)BM_ELEM_TAG,
+                    cent,
+                    axis_vec,
+                    dvec,
+                    (double)angle_rad,
+                    safe_steps,
+                    full_turn ? 1 : 0,
+                    0,
+                    0))
+  {
+    BM_mesh_elem_hflag_disable_all(bm, BM_VERT | BM_EDGE | BM_FACE, BM_ELEM_TAG, false);
+    return 0;
+  }
+  BMO_op_exec(bm, &op);
+  select_faces_from_slot(bm, op.slots_out, "geom_last.out");
+  BMO_op_finish(bm, &op);
+  BM_mesh_elem_hflag_disable_all(bm, BM_VERT | BM_EDGE | BM_FACE, BM_ELEM_TAG, false);
+  return 1;
+}
+
+int bdroid_mesh_flatten_selected(BdroidMesh *mesh, float factor)
+{
+  BMesh *bm = mesh->bm;
+  if (tag_selected_faces(bm, true, false) == 0) {
+    return 0;
+  }
+  const float safe_factor = std::clamp(factor, 0.0f, 1.0f);
+  const float view_normal[3] = {0.0f, 0.0f, 1.0f};
+  const bool ok = op_run(bm,
+                         "flatten geom=%hef factor=%f method=%i view_normal=%v "
+                         "lock_x=%b lock_y=%b lock_z=%b",
+                         (int)BM_ELEM_TAG,
+                         (double)safe_factor,
+                         0 /* FLATTEN_BEST_FIT */,
+                         view_normal,
+                         0,
+                         0,
+                         0);
+  BM_mesh_elem_hflag_disable_all(bm, BM_EDGE | BM_FACE, BM_ELEM_TAG, false);
+  return ok ? 1 : 0;
+}
+
+/** \} */
+
+/* -------------------------------------------------------------------- */
 /** \name Exportação
  * \{ */
 
@@ -953,6 +1324,274 @@ int bdroid_mesh_export_obj(const BdroidMesh *mesh, const char *path, const char 
   const bool failed = std::ferror(file) != 0;
   std::fclose(file);
   return failed ? 0 : 1;
+}
+
+int bdroid_mesh_export_stl(const BdroidMesh *mesh, const char *path, const char *solid_name)
+{
+  if (path == nullptr) {
+    return 0;
+  }
+  BMesh *bm = const_cast<BMesh *>(mesh->bm);
+  if (bm->totface == 0) {
+    return 0;
+  }
+
+  BM_mesh_normals_update(bm);
+
+  std::FILE *file = std::fopen(path, "wb");
+  if (file == nullptr) {
+    return 0;
+  }
+
+  /* Cabeçalho de 80 bytes + contagem de triângulos (uint32 LE). Cada triângulo
+   * ocupa 50 bytes: normal (3f), 3 vértices (9f) e atributo (uint16). */
+  char header[80];
+  std::memset(header, 0, sizeof(header));
+  std::snprintf(header,
+                sizeof(header),
+                "Bdroid binary STL - %s",
+                (solid_name != nullptr && solid_name[0] != '\0') ? solid_name : "BdroidMesh");
+  const uint32_t tri_count = (uint32_t)bdroid_mesh_triangle_count(mesh);
+  std::fwrite(header, 1, sizeof(header), file);
+  std::fwrite(&tri_count, sizeof(tri_count), 1, file);
+
+  const uint16_t attribute = 0;
+  for_each_triangle(bm, [&](BMFace *f, BMLoop *l0, BMLoop *l1, BMLoop *l2) {
+    const float normal[3] = {f->no[0], f->no[1], f->no[2]};
+    std::fwrite(normal, sizeof(float), 3, file);
+    const BMLoop *loops[3] = {l0, l1, l2};
+    for (const BMLoop *l : loops) {
+      std::fwrite(l->v->co, sizeof(float), 3, file);
+    }
+    std::fwrite(&attribute, sizeof(attribute), 1, file);
+  });
+
+  const bool failed = std::ferror(file) != 0;
+  std::fclose(file);
+  return failed ? 0 : 1;
+}
+
+int bdroid_mesh_export_glb(const BdroidMesh *mesh, const char *path, const char *name)
+{
+  if (path == nullptr) {
+    return 0;
+  }
+  BMesh *bm = const_cast<BMesh *>(mesh->bm);
+  if (bm->totvert == 0 || bm->totface == 0) {
+    return 0;
+  }
+
+  BM_mesh_normals_update(bm);
+  BM_mesh_elem_index_ensure(bm, BM_VERT);
+
+  const int vert_count = bm->totvert;
+  const int index_count = bdroid_mesh_triangle_count(mesh) * 3;
+  if (index_count <= 0) {
+    return 0;
+  }
+
+  std::vector<float> positions;
+  std::vector<float> normals;
+  positions.reserve((size_t)vert_count * 3);
+  normals.reserve((size_t)vert_count * 3);
+  float bb_min[3] = {1e30f, 1e30f, 1e30f};
+  float bb_max[3] = {-1e30f, -1e30f, -1e30f};
+
+  BMIter iter;
+  BMVert *v;
+  BM_ITER_MESH (v, &iter, bm, BM_VERTS_OF_MESH) {
+    for (int i = 0; i < 3; i++) {
+      positions.push_back(v->co[i]);
+      normals.push_back(v->no[i]);
+      bb_min[i] = std::min(bb_min[i], v->co[i]);
+      bb_max[i] = std::max(bb_max[i], v->co[i]);
+    }
+  }
+
+  std::vector<uint32_t> indices;
+  indices.reserve((size_t)index_count);
+  for_each_triangle(bm, [&](BMFace *, BMLoop *l0, BMLoop *l1, BMLoop *l2) {
+    indices.push_back((uint32_t)BM_elem_index_get(l0->v));
+    indices.push_back((uint32_t)BM_elem_index_get(l1->v));
+    indices.push_back((uint32_t)BM_elem_index_get(l2->v));
+  });
+
+  const size_t pos_bytes = positions.size() * sizeof(float);
+  const size_t nrm_bytes = normals.size() * sizeof(float);
+  const size_t idx_bytes = indices.size() * sizeof(uint32_t);
+  const size_t bin_bytes = pos_bytes + nrm_bytes + idx_bytes;
+
+  char object_name[64];
+  std::snprintf(object_name,
+                sizeof(object_name),
+                "%s",
+                (name != nullptr && name[0] != '\0') ? name : "BdroidMesh");
+
+  char json[2048];
+  const int json_len = std::snprintf(
+      json,
+      sizeof(json),
+      "{\"asset\":{\"version\":\"2.0\",\"generator\":\"Bdroid\"},"
+      "\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+      "\"nodes\":[{\"mesh\":0,\"name\":\"%s\"}],"
+      "\"meshes\":[{\"name\":\"%s\",\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+      "\"NORMAL\":1},\"indices\":2,\"mode\":4}]}],"
+      "\"buffers\":[{\"byteLength\":%zu}],"
+      "\"bufferViews\":["
+      "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":%zu,\"target\":34962},"
+      "{\"buffer\":0,\"byteOffset\":%zu,\"byteLength\":%zu,\"target\":34962},"
+      "{\"buffer\":0,\"byteOffset\":%zu,\"byteLength\":%zu,\"target\":34963}],"
+      "\"accessors\":["
+      "{\"bufferView\":0,\"componentType\":5126,\"count\":%d,\"type\":\"VEC3\","
+      "\"min\":[%.6f,%.6f,%.6f],\"max\":[%.6f,%.6f,%.6f]},"
+      "{\"bufferView\":1,\"componentType\":5126,\"count\":%d,\"type\":\"VEC3\"},"
+      "{\"bufferView\":2,\"componentType\":5125,\"count\":%d,\"type\":\"SCALAR\"}]}",
+      object_name,
+      object_name,
+      bin_bytes,
+      pos_bytes,
+      pos_bytes,
+      nrm_bytes,
+      pos_bytes + nrm_bytes,
+      idx_bytes,
+      vert_count,
+      (double)bb_min[0],
+      (double)bb_min[1],
+      (double)bb_min[2],
+      (double)bb_max[0],
+      (double)bb_max[1],
+      (double)bb_max[2],
+      vert_count,
+      (int)indices.size());
+  if (json_len <= 0 || json_len >= (int)sizeof(json)) {
+    return 0;
+  }
+
+  /* Os chunks do GLB são alinhados em 4 bytes: o JSON completa com espaços e o
+   * BIN já nasce alinhado (floats e uint32). */
+  const uint32_t json_chunk = (uint32_t)((json_len + 3) & ~3);
+  const uint32_t bin_chunk = (uint32_t)bin_bytes;
+  const uint32_t total = 12 + 8 + json_chunk + 8 + bin_chunk;
+
+  std::FILE *file = std::fopen(path, "wb");
+  if (file == nullptr) {
+    return 0;
+  }
+
+  /* Android arm64/x86_64 e Windows são little-endian, o que o GLB exige. */
+  const uint32_t magic = 0x46546C67u; /* "glTF" */
+  const uint32_t version = 2;
+  const uint32_t json_type = 0x4E4F534Au; /* "JSON" */
+  const uint32_t bin_type = 0x004E4942u;  /* "BIN\0" */
+  std::fwrite(&magic, 4, 1, file);
+  std::fwrite(&version, 4, 1, file);
+  std::fwrite(&total, 4, 1, file);
+  std::fwrite(&json_chunk, 4, 1, file);
+  std::fwrite(&json_type, 4, 1, file);
+  std::fwrite(json, 1, (size_t)json_len, file);
+  for (uint32_t i = (uint32_t)json_len; i < json_chunk; i++) {
+    std::fputc(' ', file);
+  }
+  std::fwrite(&bin_chunk, 4, 1, file);
+  std::fwrite(&bin_type, 4, 1, file);
+  std::fwrite(positions.data(), 1, pos_bytes, file);
+  std::fwrite(normals.data(), 1, nrm_bytes, file);
+  std::fwrite(indices.data(), 1, idx_bytes, file);
+
+  const bool failed = std::ferror(file) != 0;
+  std::fclose(file);
+  return failed ? 0 : 1;
+}
+
+/** \} */
+
+/* -------------------------------------------------------------------- */
+/** \name Importação
+ * \{ */
+
+int bdroid_mesh_import_obj(BdroidMesh *mesh, const char *path)
+{
+  if (path == nullptr) {
+    return 0;
+  }
+  std::FILE *file = std::fopen(path, "rb");
+  if (file == nullptr) {
+    return 0;
+  }
+
+  BMesh *bm = mesh->bm;
+  std::vector<BMVert *> verts;
+  std::vector<BMVert *> face_verts;
+  int imported_faces = 0;
+
+  char line[1024];
+  while (std::fgets(line, sizeof(line), file) != nullptr) {
+    char *p = line;
+    while (*p == ' ' || *p == '\t') {
+      p++;
+    }
+
+    if (p[0] == 'v' && (p[1] == ' ' || p[1] == '\t')) {
+      double x = 0.0, y = 0.0, z = 0.0;
+      if (std::sscanf(p + 1, "%lf %lf %lf", &x, &y, &z) == 3) {
+        const float co[3] = {(float)x, (float)y, (float)z};
+        verts.push_back(BM_vert_create(bm, co, nullptr, BM_CREATE_NOP));
+      }
+      continue;
+    }
+
+    if (p[0] == 'f' && (p[1] == ' ' || p[1] == '\t')) {
+      face_verts.clear();
+      char *tok = p + 1;
+      const int available = (int)verts.size();
+      while (*tok != '\0') {
+        while (*tok == ' ' || *tok == '\t' || *tok == '\r' || *tok == '\n') {
+          tok++;
+        }
+        if (*tok == '\0') {
+          break;
+        }
+        char *end = nullptr;
+        const long index = std::strtol(tok, &end, 10);
+        if (end == tok) {
+          break;
+        }
+        while (*end != '\0' && *end != ' ' && *end != '\t' && *end != '\r' && *end != '\n') {
+          end++;
+        }
+        /* OBJ é 1-based; índices negativos contam a partir do fim. */
+        const long resolved = (index > 0) ? (index - 1) : (long)available + index;
+        if (resolved >= 0 && resolved < (long)available) {
+          BMVert *v = verts[(size_t)resolved];
+          if (face_verts.empty() || face_verts.back() != v) {
+            face_verts.push_back(v);
+          }
+        }
+        tok = end;
+      }
+
+      if (face_verts.size() >= 3) {
+        if (BM_face_create_verts(
+                bm, face_verts.data(), (int)face_verts.size(), nullptr, BM_CREATE_NOP, true) !=
+            nullptr)
+        {
+          imported_faces++;
+        }
+      }
+    }
+  }
+  std::fclose(file);
+
+  if (imported_faces == 0) {
+    /* Arquivo sem faces válidas: não deixa vértices soltos para trás. */
+    for (BMVert *v : verts) {
+      BM_vert_kill(bm, v);
+    }
+    return 0;
+  }
+
+  BM_mesh_normals_update(bm);
+  return imported_faces;
 }
 
 /** \} */
