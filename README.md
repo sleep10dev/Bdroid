@@ -1,83 +1,61 @@
-Bdroid — Modelador 3D para Android
+# 📱 Bdroid — Modelagem 3D na palma da mão
 
-Bdroid é um modelador 3D desenvolvido para Android, construído sobre o núcleo do Blender e projetado para oferecer uma experiência de modelagem diretamente na tela do celular, sem necessidade de mouse ou teclado.
+**Bdroid** é um modelador 3D para Android construído sobre o núcleo do **Blender**. Ele aproveita os recursos de malha e os operadores de modelagem do Blender, mas com uma interface adaptada para telas sensíveis ao toque.
 
-O projeto utiliza bibliotecas internas do Blender, como Blenlib e BMesh, para aproveitar seus recursos de geometria, manipulação de malhas e operações matemáticas. Em vez de portar toda a interface tradicional do Blender, o Bdroid substitui os componentes dependentes do desktop por uma estrutura própria, otimizada para dispositivos móveis.
+A proposta é simples: levar a modelagem 3D para o celular, sem precisar de mouse ou teclado.
 
-🎯 Objetivo do projeto
+## 🚀 Sobre o projeto
 
-O Blender não foi originalmente desenvolvido para funcionar nativamente no Android. Por isso, o Bdroid adota uma abordagem diferente: reutiliza os componentes essenciais do núcleo do Blender e substitui a infraestrutura de desktop por tecnologias compatíveis com dispositivos móveis.
+O Bdroid não pretende ser um Blender completo para Android. Seu objetivo é oferecer as principais ferramentas de modelagem em uma experiência simples, rápida e intuitiva.
 
-O objetivo é permitir que o usuário crie e manipule modelos 3D simples inteiramente pelo celular, utilizando uma interface de toque intuitiva.
+Com ele, você pode criar objetos, editar malhas, extrudar faces, aplicar transformações e exportar seus modelos diretamente pelo celular.
 
-⚙️ Arquitetura e tecnologias
+## ✨ Novidades da versão 0.2.0-m3
 
-O projeto combina componentes do Blender com tecnologias voltadas ao desenvolvimento mobile:
+Esta atualização traz melhorias importantes e novas ferramentas:
 
-Blenlib: biblioteca central do Blender, utilizada para operações e estruturas de dados.
-BMesh: sistema de manipulação e edição de malhas 3D.
-SDL2: responsável pela camada de interação e gerenciamento da aplicação.
-OpenGL ES 3: utilizado para renderização do viewport 3D.
-HUD tátil: interface personalizada para interação por toque, substituindo os controles tradicionais do desktop.
-🚀 Atualizações recentes
-Exportação de modelos para Wavefront OBJ
+- 📦 **Exportação múltipla:** OBJ, STL (impressão 3D) e GLB.
+- 📥 **Importação de OBJ:** adicione geometrias ao modelo atual.
+- 🧊 **Novas primitivas:** grade e Suzanne.
+- 🔄 **Transformações:** girar, escalar e espelhar em torno do pivô da seleção.
+- 🛠️ **Novas ferramentas:** espessura, triangulação, treliça, revolução e achatamento.
+- 📱 **Interface renovada:** organização em três páginas, mantendo os botões grandes e acessíveis.
+- 🧪 **Testes automatizados:** verificação das novas ferramentas e dos arquivos exportados.
 
-Foi implementado um sistema de exportação direta do BMesh para o formato Wavefront OBJ.
+## 🛠️ O que ainda está por vir?
 
-A exportação é realizada sem depender do sistema blenloader do Blender, permitindo gerar arquivos OBJ diretamente a partir dos dados da malha.
+O desenvolvimento continua! Estas são algumas das funcionalidades planejadas:
 
-Atualmente, são exportados:
+- 📲 Testes em dispositivos Android reais.
+- 📂 Seleção de arquivos em qualquer pasta do aparelho.
+- ✂️ Ferramenta Loop Cut.
+- 🎯 Controles individuais de rotação e escala por eixo.
+- 📤 Exportação apenas da seleção, com ajustes de eixo e escala.
+- 💾 Suporte para abrir e salvar arquivos `.blend`.
+- 👁️ Melhorias no viewport: grade, wireframe e materiais.
+- 🪞 Simetria em tempo real.
+- 🎨 Seleção por vértices, arestas e caixa.
+- 📦 Versão de release assinada e testes no dispositivo.
+- 🐍 Suporte opcional a Python no Android.
 
-Vértices (v)
-Normais (vn)
-Faces (f)
-Interface de exportação
+## 📊 Status do desenvolvimento
 
-Foi adicionado o botão EXP na parte superior do HUD.
+| Etapa | Status |
+|---|---|
+| Estrutura base | ✅ Concluída |
+| Integração do núcleo Blender | ✅ Concluída |
+| Visualização de malhas 3D | ✅ Concluída |
+| Ferramentas de modelagem tátil | ✅ Concluída |
+| Importação e exportação | 🟡 Parcial |
+| Interface visual avançada | ⏳ Pendente |
+| Suporte a Python | ⏳ Pendente |
 
-Ao acioná-lo, o Bdroid exporta o modelo para:
+**Legenda:** ✅ Concluído · 🟡 Em andamento · ⏳ Ainda não iniciado
 
-Android/data/org.bdroid/files/bdroid_model.obj
+---
 
-Após a operação, uma mensagem é exibida na tela:
+### 🎯 Objetivo
 
-OBJ SALVO: exportação concluída com sucesso.
-FALHA OBJ: ocorreu um erro durante a exportação.
-🧪 Testes de validação
+Tornar a modelagem 3D mais acessível, permitindo que qualquer pessoa possa criar e editar modelos diretamente pelo celular.
 
-O sistema de exportação foi testado no ambiente host utilizando um cubo como modelo de referência.
-
-O teste consiste em:
-
-Criar um cubo no BMesh.
-Exportar a geometria para um arquivo OBJ.
-Ler novamente o arquivo gerado.
-Verificar a quantidade de elementos exportados.
-
-Resultado esperado:
-
-Elemento	Quantidade
-Vértices (v)	8
-Normais (vn)	8
-Faces (f)	6
-
-O resultado confirma que a exportação preserva a estrutura básica da geometria do cubo.
-
-📦 Conteúdo deste repositório
-
-Este repositório contém exclusivamente o código-fonte do Bdroid.
-
-Não estão incluídos:
-
-APK ou outros builds compilados.
-Árvore completa de código-fonte do Blender.
-Código-fonte e dependências completas do SDL2.
-Bibliotecas e dependências externas de grande porte.
-
-Esses componentes devem ser obtidos e configurados separadamente para a compilação do projeto.
-
-🔭 Visão do projeto
-
-O Bdroid busca demonstrar que é possível aproveitar o núcleo de um software 3D profissional como o Blender para construir uma experiência de modelagem adaptada ao Android.
-
-A proposta não é simplesmente reproduzir o Blender em uma tela menor, mas desenvolver uma ferramenta própria, com interface simplificada, interação por toque e recursos essenciais para criação e manipulação de objetos 3D.
+**Bdroid — O poder da modelagem 3D na palma da sua mão.**
