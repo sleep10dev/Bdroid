@@ -1,9 +1,9 @@
-📱 Bdroid — Modelagem 3D na palma da mão
+#📱 Bdroid — Modelagem 3D na palma da mão
 Bdroid é um modelador 3D para Android construído sobre o núcleo do Blender. Ele aproveita a malha (BMesh), os operadores de modelagem e a matemática do Blender, mas troca a janela, os menus e o mouse por um viewport OpenGL ES 3 e um HUD de toque.
 
 A proposta é simples: levar a modelagem 3D para o celular, sem precisar de mouse ou teclado.
 
-🚀 Sobre o projeto
+#🚀 Sobre o projeto
 O Bdroid não pretende ser um Blender completo para Android. Seu objetivo é oferecer as principais ferramentas de modelagem em uma experiência simples, rápida e intuitiva.
 
 Com ele, você pode criar objetos, editar malhas, extrudar faces, aplicar transformações e exportar seus modelos diretamente pelo celular. Toda a geometria nasce e é editada em BMesh, com os mesmos operadores que o Blender usa por baixo.
