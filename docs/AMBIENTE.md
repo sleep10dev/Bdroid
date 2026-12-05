@@ -4,7 +4,7 @@
 
 | Ferramenta | Versão / caminho |
 |---|---|
-| JDK | Microsoft OpenJDK **21.0.13** (`C:\Program Files\Microsoft\jdk-21.0.13.103-hotspot`); há também o 25.0.5, mas o Gradle 8.1.1 usa o 21 |
+| JDK | Microsoft OpenJDK **17.0.21.1** (`C:\Users\User\AppData\Local\Programs\jdk-17\jdk-17.0.21.1+2`) — é o que o Gradle 8.1.1 aceita. O JDK 21.0.13 e o 25.0.5 continuam instalados, mas **não** servem para o Gradle 8.1.1 |
 | Git | `C:\Program Files\Git\cmd\git.exe` |
 | Python | `C:\Users\User\AppData\Local\Microsoft\WindowsApps\python.exe` |
 | Android SDK | `C:\Users\User\AppData\Local\Android\Sdk` |
@@ -27,8 +27,8 @@
 ## Comandos úteis
 
 ```powershell
-# o JAVA_HOME não está no ambiente: aponte para o JDK 21 antes de compilar
-$env:JAVA_HOME = 'C:\Program Files\Microsoft\jdk-21.0.13.103-hotspot'
+# o JAVA_HOME não está no ambiente: aponte para o JDK 17 antes de compilar
+$env:JAVA_HOME = 'C:\Users\User\AppData\Local\Programs\jdk-17\jdk-17.0.21.1+2'
 
 # build debug
 .\tools\build-android.ps1
@@ -55,3 +55,7 @@ Se a política de execução bloquear o `.ps1`, rode o Gradle direto:
   mão o erro é `EXIT=-1073741515` (`0xC0000135`, DLL não encontrada) no
   `cmake.exe -E rm`. Instale o `vc_redist.x64.exe`
   (`https://aka.ms/vs/17/release/vc_redist.x64.exe`, `/install /quiet`).
+- **JDK errado:** com o JDK 21 no `JAVA_HOME`, um build limpo (ou qualquer
+  mudança no `build.gradle` que invalide o cache de script) falha com
+  `BUG! ... Unsupported class file major version 65`. Use o JDK 17. O build
+  anterior com JDK 21 só passou porque o script já estava compilado em cache.

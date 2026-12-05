@@ -153,6 +153,22 @@ int bdroid_mesh_bevel_selected(BdroidMesh *mesh, float offset, int segments);
 /** Subdivide as arestas das faces selecionadas (`subdivide_edges` com grid fill). */
 int bdroid_mesh_subdivide_selected(BdroidMesh *mesh, int cuts);
 
+/**
+ * Loop cut (o `Ctrl+R` do Blender): escolhe a aresta da face `face_index` mais
+ * próxima de `local_point`, percorre o anel de faces quádruplas em volta dela e
+ * subdivide as arestas paralelas do anel (`cuts` cortes por aresta). As faces
+ * criadas pelo corte ficam selecionadas.
+ *
+ * Em faces que não são quads (triângulos/n-gons) não existe anel: a função
+ * subdivide todas as arestas da própria face, o mais próximo de um corte local.
+ *
+ * \param local_point: ponto do toque no espaço local da malha.
+ * \param cuts: número de cortes por aresta (1..32; valores fora disso são
+ *              presos ao intervalo).
+ * \return 1 em caso de sucesso; 0 se a face for inválida ou o operador falhar.
+ */
+int bdroid_mesh_loop_cut(BdroidMesh *mesh, int face_index, const float local_point[3], int cuts);
+
 /** Suaviza os vértices das faces selecionadas (`smooth_vert`). */
 int bdroid_mesh_smooth_selected(BdroidMesh *mesh, float factor);
 

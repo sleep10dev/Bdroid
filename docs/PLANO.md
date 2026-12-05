@@ -3,9 +3,10 @@
 Roteiro incremental. Cada marco gera algo **que roda no celular** — nada de
 "compilar tudo e ver no fim". A ordem foi escolhida para reduzir risco cedo.
 
-> **Estado em 2026-12-03:** M0–M2 e M4 concluídos; M3 entregue na parte de
+> **Estado em 2026-12-05:** M0–M2 e M4 concluídos; M3 entregue na parte de
 > intercâmbio (OBJ, STL, GLB e importação OBJ — **sem** `.blend`, que continua
-> no roteiro abaixo). Detalhes e próximos passos: `STATUS.md`.
+> no roteiro abaixo). Ferramentas M3.2 e o loop cut (M3.3) prontos; falta o
+> viewport do M5. Detalhes e próximos passos: `STATUS.md`.
 
 ---
 

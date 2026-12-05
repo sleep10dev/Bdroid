@@ -379,6 +379,44 @@ BDROID_EXPORT void bdroid_api_smoke()
   BDROID_CHECK(ratio_before > 0.01);
   BDROID_CHECK(ratio_after < 1e-6);
 
+  /* --- loop cut (M3.3) ---
+   * Cubo: o anel tem 4 arestas paralelas; o corte cria 4 vértices, 4 arestas
+   * novas (a volta) e divide as 4 faces laterais -> 12 v / 20 e / 10 f. */
+  bdroid_mesh_clear(mesh);
+  bdroid_mesh_clear_history(mesh);
+  bdroid_mesh_primitive_cube(mesh, 2.0f);
+  float lc_c[3] = {0.0f, 0.0f, 0.0f};
+  float lc_n[3] = {0.0f, 0.0f, 0.0f};
+  BDROID_CHECK(bdroid_mesh_face_normal(mesh, 0, lc_c, lc_n) == 1);
+  BDROID_CHECK(bdroid_mesh_loop_cut(mesh, 0, lc_c, 1) == 1);
+  bdroid_mesh_counts(mesh, &gv, &ge, &gf);
+  BDROID_LOG_INFO("[api] loop cut cubo: v=%d e=%d f=%d sel=%d",
+                  gv,
+                  ge,
+                  gf,
+                  bdroid_mesh_selected_count(mesh));
+  BDROID_CHECK(gv == 12 && ge == 20 && gf == 10);
+  BDROID_CHECK(bdroid_mesh_selected_count(mesh) >= 1);
+
+  /* Grade 3x3: o anel atravessa as 3 fileiras de faces (4 arestas no total,
+   * uma por linha de arestas) e divide as 3 faces -> 20 v / 31 e / 12 f. */
+  bdroid_mesh_clear(mesh);
+  bdroid_mesh_primitive_grid(mesh, 3, 3, 2.0f);
+  BDROID_CHECK(bdroid_mesh_face_normal(mesh, 4, lc_c, lc_n) == 1);
+  BDROID_CHECK(bdroid_mesh_loop_cut(mesh, 4, lc_c, 1) == 1);
+  bdroid_mesh_counts(mesh, &gv, &ge, &gf);
+  BDROID_LOG_INFO("[api] loop cut grade 3x3: v=%d e=%d f=%d", gv, ge, gf);
+  BDROID_CHECK(gv == 20 && ge == 31 && gf == 12);
+
+  /* Face que não é quad (n-gon do círculo): cai no corte local da face. */
+  bdroid_mesh_clear(mesh);
+  bdroid_mesh_primitive_circle(mesh, 3, 1.0f, 1);
+  BDROID_CHECK(bdroid_mesh_face_normal(mesh, 0, lc_c, lc_n) == 1);
+  BDROID_CHECK(bdroid_mesh_loop_cut(mesh, 0, lc_c, 1) == 1);
+  bdroid_mesh_counts(mesh, &gv, &ge, &gf);
+  BDROID_LOG_INFO("[api] loop cut n-gon(3): v=%d e=%d f=%d", gv, ge, gf);
+  BDROID_CHECK(gv > 3 && gf > 1);
+
   /* --- exportação STL / GLB e importação OBJ (só no host) --- */
 #if !defined(__ANDROID__)
   bdroid_mesh_clear(mesh);

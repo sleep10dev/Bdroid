@@ -940,6 +940,119 @@ int bdroid_mesh_subdivide_selected(BdroidMesh *mesh, int cuts)
   return 1;
 }
 
+namespace {
+
+/**
+ * Anel de arestas paralelas à aresta `seed` (o "edge ring" do loop cut):
+ * atravessa as faces quádruplas em volta e recolhe a aresta oposta de cada uma.
+ * Para no contorno da malha, em faces que não sejam quads e quando o anel fecha.
+ */
+void collect_edge_ring(BMEdge *seed, std::vector<BMEdge *> &r_ring)
+{
+  r_ring.clear();
+  r_ring.push_back(seed);
+  constexpr size_t kMaxRing = 4096;
+
+  auto already_in_ring = [&](const BMEdge *e) {
+    return std::find(r_ring.begin(), r_ring.end(), e) != r_ring.end();
+  };
+
+  /* Cresce a partir das duas pontas do anel; o limite evita laços patológicos
+   * em malhas não-manifold. */
+  for (size_t i = 0; i < r_ring.size() && r_ring.size() < kMaxRing; i++) {
+    BMEdge *e = r_ring[i];
+    if (e->l == nullptr) {
+      continue;
+    }
+    BMLoop *l_first = e->l;
+    BMLoop *l = l_first;
+    do {
+      BMFace *f = l->f;
+      if (f != nullptr && f->len == 4) {
+        /* Num quad, a aresta oposta está dois passos à frente no loop. */
+        BMEdge *opposite = l->next->next->e;
+        if (!already_in_ring(opposite)) {
+          r_ring.push_back(opposite);
+        }
+      }
+      l = l->radial_next;
+    } while (l != l_first);
+  }
+}
+
+}  // namespace
+
+int bdroid_mesh_loop_cut(BdroidMesh *mesh, int face_index, const float local_point[3], int cuts)
+{
+  BMesh *bm = mesh->bm;
+  BM_mesh_elem_table_ensure(bm, BM_FACE);
+  if (face_index < 0 || face_index >= bm->totface) {
+    return 0;
+  }
+  BMFace *f = bm->ftable[face_index];
+  if (f == nullptr || f->len < 3) {
+    return 0;
+  }
+  const int safe_cuts = std::clamp(cuts, 1, 32);
+
+  BM_mesh_elem_hflag_disable_all(bm, BM_VERT | BM_EDGE | BM_FACE, BM_ELEM_TAG, false);
+
+  if (f->len != 4) {
+    /* Sem anel em triângulos/n-gons: corta a própria face subdividindo as
+     * arestas dela (o subdivide com grid fill fecha o padrão). */
+    BMLoop *l_first = BM_FACE_FIRST_LOOP(f);
+    BMLoop *l = l_first;
+    do {
+      BM_elem_flag_enable(l->e, BM_ELEM_TAG);
+      l = l->next;
+    } while (l != l_first);
+  }
+  else {
+    /* A aresta escolhida é a mais próxima do ponto tocado na face. */
+    float best_dist = FLT_MAX;
+    BMEdge *best_edge = nullptr;
+    BMLoop *l_first = BM_FACE_FIRST_LOOP(f);
+    BMLoop *l = l_first;
+    do {
+      const float d = dist_squared_to_line_segment_v3(local_point, l->v->co, l->next->v->co);
+      if (d < best_dist) {
+        best_dist = d;
+        best_edge = l->e;
+      }
+      l = l->next;
+    } while (l != l_first);
+
+    if (best_edge == nullptr) {
+      return 0;
+    }
+
+    std::vector<BMEdge *> ring;
+    collect_edge_ring(best_edge, ring);
+    for (BMEdge *e : ring) {
+      BM_elem_flag_enable(e, BM_ELEM_TAG);
+    }
+  }
+
+  BMOperator sop;
+  if (!BMO_op_initf(bm,
+                    &sop,
+                    BMO_FLAG_DEFAULTS,
+                    "subdivide_edges edges=%he cuts=%i use_grid_fill=%b use_single_edge=%b",
+                    (int)BM_ELEM_TAG,
+                    safe_cuts,
+                    1,
+                    1))
+  {
+    BM_mesh_elem_hflag_disable_all(bm, BM_VERT | BM_EDGE | BM_FACE, BM_ELEM_TAG, false);
+    return 0;
+  }
+  BMO_op_exec(bm, &sop);
+  select_faces_from_slot(bm, sop.slots_out, "geom.out");
+  BMO_op_finish(bm, &sop);
+  BM_mesh_elem_hflag_disable_all(bm, BM_VERT | BM_EDGE | BM_FACE, BM_ELEM_TAG, false);
+  return 1;
+}
+
 int bdroid_mesh_smooth_selected(BdroidMesh *mesh, float factor)
 {
   BMesh *bm = mesh->bm;

@@ -1,0 +1,64 @@
+apply plugin: 'com.android.application'
+
+// Assinatura de release.
+// O keystore e o keystore.properties ficam fora do controle de versão.
+def keystorePropertiesFile = rootProject.file('keystore.properties')
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) {
+    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+}
+
+android {
+    namespace "org.bdroid"
+    compileSdkVersion 34
+    ndkVersion "28.2.13676358"
+
+    defaultConfig {
+        applicationId "org.bdroid"
+        minSdkVersion 24
+        targetSdkVersion 34
+        versionCode 3
+        versionName "0.3.0-m3c"
+
+        externalNativeBuild {
+            cmake {
+                // C++20 porque o núcleo do Blender usa C++20.
+                arguments "-DANDROID_STL=c++_shared"
+                cppFlags "-std=c++20 -fexceptions -frtti -O2"
+                abiFilters 'arm64-v8a', 'x86_64'
+            }
+        }
+        ndk {
+            abiFilters 'arm64-v8a', 'x86_64'
+        }
+    }
+
+    buildTypes {
+        debug {
+            debuggable true
+        }
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "src/main/cpp/CMakeLists.txt"
+            version "3.22.1"
+        }
+    }
+
+    sourceSets.main {
+        jniLibs.srcDirs = ['libs']
+    }
+
+    lint {
+        abortOnError false
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+}
