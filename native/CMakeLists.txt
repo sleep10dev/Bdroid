@@ -236,10 +236,57 @@ target_compile_options(bdroid_bmesh PRIVATE ${BDROID_WARN_OFF} ${BDROID_VISIBILI
 # ---------------------------------------------------------------------------
 add_library(bdroid_api STATIC
   "${CMAKE_CURRENT_SOURCE_DIR}/bdroid/bdroid_mesh.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/bdroid/bdroid_python.cpp"
 )
 target_link_libraries(bdroid_api PUBLIC bdroid_bmesh)
 target_include_directories(bdroid_api PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/bdroid")
 target_compile_options(bdroid_api PRIVATE ${BDROID_WARN_OFF} ${BDROID_VISIBILITY})
+
+# ---------------------------------------------------------------------------
+# Python embutido (opcional).
+#
+# No host, `-DBDROID_WITH_PYTHON=ON` acha o Python da máquina e liga a camada
+# de script (usada nos testes). No Android não existe Python de sistema: é
+# preciso um CPython cruzado (ver tools/build-python-android.sh) e apontar
+# -DBDROID_PYTHON_DIR=<prefixo com include/ e lib/libpython3.*.so>.
+# Sem Python, bdroid_python.cpp compila o stub e o app segue funcionando.
+# ---------------------------------------------------------------------------
+option(BDROID_WITH_PYTHON "Compila a camada de script Python" OFF)
+
+if(BDROID_WITH_PYTHON)
+  if(ANDROID)
+    if(NOT BDROID_PYTHON_DIR)
+      message(FATAL_ERROR
+        "BDROID_WITH_PYTHON no Android exige -DBDROID_PYTHON_DIR=<prefixo do CPython>")
+    endif()
+    set(BDROID_PY_INCLUDE "${BDROID_PYTHON_DIR}/include")
+    file(GLOB BDROID_PY_LIBS "${BDROID_PYTHON_DIR}/lib/libpython3*.so")
+    if(NOT BDROID_PY_LIBS)
+      file(GLOB BDROID_PY_LIBS "${BDROID_PYTHON_DIR}/lib/libpython3*.a")
+    endif()
+    if(NOT BDROID_PY_LIBS)
+      message(FATAL_ERROR "Nao achei libpython3* em ${BDROID_PYTHON_DIR}/lib")
+    endif()
+    # O .so vai para o APK junto com o resto das bibliotecas do app.
+    foreach(py_lib ${BDROID_PY_LIBS})
+      if(py_lib MATCHES "[.]so$")
+        get_filename_component(py_name "${py_lib}" NAME)
+        add_custom_command(TARGET bdroid_api POST_BUILD
+          COMMAND ${CMAKE_COMMAND} -E copy_if_different "${py_lib}"
+                  "${CMAKE_CURRENT_BINARY_DIR}/${py_name}")
+      endif()
+    endforeach()
+    target_include_directories(bdroid_api PUBLIC "${BDROID_PY_INCLUDE}")
+    target_link_libraries(bdroid_api PUBLIC ${BDROID_PY_LIBS} log)
+  else()
+    find_package(Python3 COMPONENTS Development.Embed REQUIRED)
+    target_link_libraries(bdroid_api PUBLIC Python3::Python)
+  endif()
+  target_compile_definitions(bdroid_api PUBLIC BDROID_WITH_PYTHON=1)
+  message(STATUS "Bdroid: camada Python ligada")
+else()
+  target_compile_definitions(bdroid_api PUBLIC BDROID_WITH_PYTHON=0)
+endif()
 
 # ---------------------------------------------------------------------------
 # Alvos de verificação.
@@ -275,6 +322,27 @@ else()
   target_link_libraries(bmesh_smoke_host PRIVATE bdroid_api)
   target_include_directories(bmesh_smoke_host PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/bdroid")
   target_compile_options(bmesh_smoke_host PRIVATE ${BDROID_WARN_OFF})
+
+  # py_run: executa um script no host (só faz sentido com Python ligado).
+  if(BDROID_WITH_PYTHON)
+    add_executable(py_run
+      "${CMAKE_CURRENT_SOURCE_DIR}/../tools/py_run.cpp"
+    )
+    if(WIN32 AND NOT MSVC)
+      # Mesmos stubs do smoke test: o linker PE mantém seções COMDAT e
+      # arrasta o código de .blend/DNA que o Bdroid não porta.
+      target_sources(py_run PRIVATE "${SHIMS}/host_link_stubs.c")
+    endif()
+    target_link_libraries(py_run PRIVATE bdroid_api)
+    target_include_directories(py_run PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/bdroid")
+    target_compile_options(py_run PRIVATE ${BDROID_WARN_OFF})
+    if(NOT MSVC AND NOT ANDROID)
+      target_link_options(py_run PRIVATE
+        "LINKER:--gc-sections"
+        "LINKER:--exclude-all-symbols"
+        "LINKER:--allow-multiple-definition")
+    endif()
+  endif()
   if(NOT MSVC AND NOT ANDROID)
     target_link_options(bmesh_smoke_host PRIVATE
       "LINKER:--gc-sections"

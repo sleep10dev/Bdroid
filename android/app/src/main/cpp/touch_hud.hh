@@ -64,6 +64,7 @@ enum ToolId {
   TOOL_SELECT_NONE,
   TOOL_UNDO,
   TOOL_REDO,
+  TOOL_SCRIPT,
   TOOL_COUNT
 };
 
@@ -418,6 +419,8 @@ struct HudState {
   int cuts = 1;
   float yaw = 0.6f;
   float pitch = -0.3f;
+  /** 1 quando o build tem o interpretador embutido (mostra o botão PY). */
+  bool python = false;
 };
 
 struct HudLayout {
@@ -470,7 +473,7 @@ inline const PageDef &page_def(int page)
         TOOL_EXPORT_STL,
         TOOL_EXPORT_GLB,
         TOOL_EXPORT,
-        TOOL_NONE,
+        TOOL_SCRIPT,
         TOOL_NONE}},
       {"VISTA",
        {TOOL_VIEW_WIRE,
@@ -498,9 +501,9 @@ inline const char *tool_label(ToolId id)
       "MIR", "SOL", "TRI", "NET", "SPN", "FLT",
       "PRM", "GRD", "MON", "IMP", "EXP", "OBJ",
       "STL", "GLB", "WIR", "GRI", "AXS", "ALL",
-      "NON", "UND", "RED",
+      "NON", "UND", "RED", "PY",
   };
-  static_assert(TOOL_COUNT == 33, "atualize kToolLabels ao mexer no enum");
+  static_assert(TOOL_COUNT == 34, "atualize kToolLabels ao mexer no enum");
   const int index = (int)id;
   return (index > 0 && index < TOOL_COUNT) ? kTable[index] : "";
 }
@@ -515,9 +518,9 @@ inline const char *tool_title(ToolId id)
       "ESPELHAR", "ESPESSURA", "TRIANGULAR", "TRELICA", "REVOLUCAO", "ACHATAR",
       "PRIMITIVA", "GRADE", "SUZANNE", "IMPORTAR", "EXPORTAR", "EXPORTAR OBJ",
       "EXPORTAR STL", "EXPORTAR GLB", "WIREFRAME", "GRADE DO CHAO", "EIXO", "SELECIONAR TUDO",
-      "LIMPAR SELECAO", "DESFAZER", "REFAZER",
+      "LIMPAR SELECAO", "DESFAZER", "REFAZER", "SCRIPT PYTHON",
   };
-  static_assert(TOOL_COUNT == 33, "atualize kToolTitles ao mexer no enum");
+  static_assert(TOOL_COUNT == 34, "atualize kToolTitles ao mexer no enum");
   const int index = (int)id;
   return (index > 0 && index < TOOL_COUNT) ? kTable[index] : "";
 }
@@ -590,7 +593,7 @@ inline HudLayout build_layout(int w, int h, const HudState &state)
     for (int c = 0; c < kCols; ++c) {
       const int index = r * kCols + c;
       const ToolId id = page.tools[index];
-      if (id == TOOL_NONE) {
+      if (id == TOOL_NONE || (id == TOOL_SCRIPT && !state.python)) {
         continue;
       }
       Button b{};

@@ -19,28 +19,32 @@ transformações e exportar seus modelos diretamente pelo celular. Toda a
 geometria nasce e é editada em BMesh, com os mesmos operadores que o Blender usa
 por baixo.
 
-## ✨ Novidades da versão 0.4.0-m5
+## ✨ Novidades da versão 0.5.0-m6
 
-- 🎛️ **Interface reorganizada em abas**: `MODELO`, `TRANS`, `ARQUIVO` e `VISTA`
-  no rodapé, cada uma com uma paleta de 2 × 5 botões. Acabaram as páginas
-  `P1..P4` sem nome.
-- 🎚️ **Painel de contexto com sliders**: a ferramenta ativa mostra os seus
-  parâmetros — deslocamento da extrusão, espessura do inset/bevel/treliça,
-  ângulo da rotação, fator da escala e número de cortes do subdividir/loop cut.
-  O slider vale para o toque curto; arrastar continua analógico.
-- 🔤 **Fonte 5x7** no lugar da 3x5, com escala automática por botão: nenhum
-  rótulo vaza da caixa, de 720 px a tablet.
-- 🧭 **Gizmo de eixos**: canto superior esquerdo mostra X/Y/Z na orientação da
-  câmera, com o eixo escolhido em destaque.
-- 📊 **Barra de status** com vértices, faces e faces selecionadas, e a pílula do
-  eixo ativo.
-- 🎨 **Estados visuais**: aba/ferramenta ativa em laranja, interruptores
-  (`WIR`, `GRI`) acesos quando ligados, `DEL` em vinho e botões desabilitados
-  apagados (`UND`/`RED` sem histórico).
-- 🔔 **Notificações** em pílula centralizada, 3 s.
-- 🧪 **Prévia no host**: `tools/hud_preview.cpp` rasteriza o HUD sem aparelho e
-  valida o layout (botão fora da tela, texto que não cabe, sobreposição).
-- 📦 **APK novo**: `0.4.0-m5`, para `arm64-v8a` e `x86_64`.
+- 🐍 **Camada de script em Python**: interpretador embutido e o módulo
+  `bdroid` com 32 funções — primitivas, seleção, extrude/inset/bevel/subdivide/
+  loop cut, transformações por eixo, espelho, espessura, treliça, revolução,
+  undo/redo e exportação/importação. O script edita a mesma malha que o HUD
+  desenha.
+- 🖨️ **`stdout`/`stderr` capturados**: `print()` do script vira linha de log e
+  a mensagem de erro aparece na notificação, sem derrubar o app.
+- ▶️ **Botão `PY`** na aba ARQUIVO executa `script.py` do armazenamento do app.
+  O botão só aparece quando o build tem o interpretador.
+- 🧪 **`tools/py_run`**: executa um script no host, sem aparelho (o equivalente
+  a `blender -b -P`), e imprime a saída e as contagens finais.
+- 📄 **`tools/examples/torre.py`**: exemplo que empilha e gira blocos e exporta
+  OBJ — usado como teste de ponta a ponta.
+- 🛠️ **`tools/build-python-android.sh`**: compila o CPython para `arm64-v8a` e
+  `x86_64` e deixa o prefixo pronto para o CMake (`-DBDROID_WITH_PYTHON=ON
+  -DBDROID_PYTHON_DIR=...`). Precisa de host Linux/macOS.
+- 📚 **`docs/PYTHON.md`**: referência do módulo, exemplo e o passo a passo do
+  build para Android.
+- 📦 **APK novo**: `0.5.0-m6`, para `arm64-v8a` e `x86_64`.
+
+> O APK publicado sai **sem** `libpython`: o CPython para Android precisa ser
+> compilado cruzado em host POSIX e ainda não foi empacotado. A camada, o
+> módulo e os testes estão prontos e verificados no host — no aparelho o botão
+> `PY` fica oculto até o `libpython` entrar no APK.
 
 ## 🧰 Ferramentas disponíveis
 
@@ -58,6 +62,8 @@ por baixo.
 - 📦 **Arquivos**: exportação para OBJ, STL binário (impressão 3D) e glTF 2.0
   binário (`.glb`) — por formato ou de uma vez, da malha inteira ou só da
   seleção — e importação de OBJ.
+- 🐍 **Scripts**: interpretador Python embutido com o módulo `bdroid` (ver
+  [`docs/PYTHON.md`](docs/PYTHON.md)).
 
 ## 📚 Documentação
 
@@ -65,14 +71,18 @@ por baixo.
   portado.
 - [`docs/HUD.md`](docs/HUD.md) — layout da interface, parâmetros e como gerar a
   prévia sem aparelho.
+- [`docs/PYTHON.md`](docs/PYTHON.md) — módulo `bdroid`, exemplos e build do
+  CPython para Android.
 - [`docs/AMBIENTE.md`](docs/AMBIENTE.md) — ferramentas e versões do build.
 - [`docs/PLANO.md`](docs/PLANO.md) — plano por etapas e o que já foi cumprido.
 
 ## 🛠️ O que ainda está por vir?
 
-O desenvolvimento continua! Estas são algumas das funcionalidades planejadas:
+O desenvolvimento continua! Estas são as funcionalidades planejadas:
 
 - 📲 Testes em dispositivos Android reais.
+- 🐍 **Empacotar o CPython no APK** (`libpython` + biblioteca padrão) para o
+  botão `PY` funcionar no aparelho.
 - 📂 Seleção de arquivos em qualquer pasta do aparelho (SAF).
 - 📐 Escala não-uniforme por eixo combinada (X, Y e Z ao mesmo tempo).
 - 💾 Suporte para abrir e salvar arquivos `.blend`.
@@ -80,7 +90,6 @@ O desenvolvimento continua! Estas são algumas das funcionalidades planejadas:
 - 🪞 Simetria em tempo real.
 - 🎨 Seleção por vértices, arestas e caixa.
 - 📦 Versão de release assinada.
-- 🐍 Suporte opcional a Python no Android.
 
 ## 📊 Status do desenvolvimento
 
@@ -92,7 +101,7 @@ O desenvolvimento continua! Estas são algumas das funcionalidades planejadas:
 | Ferramentas de modelagem tátil | ✅ Concluída |
 | Importação e exportação | ✅ Concluída |
 | Interface visual avançada | ✅ Concluída |
-| Suporte a Python | ⏳ Pendente |
+| Suporte a Python | 🟡 Camada pronta; falta empacotar o `libpython` |
 
 Legenda: ✅ Concluído · 🟡 Em andamento · ⏳ Ainda não iniciado
 

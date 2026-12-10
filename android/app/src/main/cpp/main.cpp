@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "bdroid_api.hh"
+#include "bdroid_python.hh"
 #include "touch_hud.hh"
 
 // M1: exposta em smoke.cpp (usa o blenlib do Blender).
@@ -792,6 +793,40 @@ int main(int, char **) {
         bdroid_mesh_select_clear(mesh);
         upload_selection();
         break;
+      case bdroid_hud::TOOL_SCRIPT: {
+        char path[1024];
+        std::snprintf(path, sizeof(path), "%s/script.py", storage_dir());
+
+        if (!bdroid_python_available()) {
+          std::snprintf(hud_notice, sizeof(hud_notice), "SEM PYTHON");
+          hud_notice_until = SDL_GetTicks() + 3000;
+          break;
+        }
+
+        char err[256] = "";
+        if (!bdroid_python_init(mesh)) {
+          std::snprintf(hud_notice, sizeof(hud_notice), "FALHA PY");
+          SDL_Log("Bdroid: falha ao iniciar o Python");
+          hud_notice_until = SDL_GetTicks() + 3000;
+          break;
+        }
+
+        bdroid_mesh_push_undo(mesh);
+        if (bdroid_python_run_file(path, err, (int)sizeof(err))) {
+          char out[512] = "";
+          bdroid_python_output(out, (int)sizeof(out));
+          SDL_Log("Bdroid: script %s ok%s%s", path, out[0] != 0 ? " - saida: " : "", out);
+          upload_mesh();
+          upload_selection();
+          std::snprintf(hud_notice, sizeof(hud_notice), "PY OK");
+        }
+        else {
+          SDL_Log("Bdroid: script %s falhou: %s", path, err);
+          std::snprintf(hud_notice, sizeof(hud_notice), "PY: %s", err);
+        }
+        hud_notice_until = SDL_GetTicks() + 4000;
+        break;
+      }
       case bdroid_hud::TOOL_EXPORT_OBJ:
       case bdroid_hud::TOOL_EXPORT_STL:
       case bdroid_hud::TOOL_EXPORT_GLB:
@@ -871,6 +906,7 @@ int main(int, char **) {
     hud_state.cuts = tool_params.cuts;
     hud_state.yaw = yaw;
     hud_state.pitch = pitch;
+    hud_state.python = bdroid_python_available() != 0;
     hud_layout = bdroid_hud::build_layout(dw, dh, hud_state);
     const auto &hud_buttons = hud_layout.buttons;
 
@@ -1191,6 +1227,7 @@ int main(int, char **) {
   }
 
   hud.shutdown();
+  bdroid_python_shutdown();
   bdroid_mesh_free(mesh);
   glDeleteBuffers(1, &vbo);
   glDeleteVertexArrays(1, &vao);

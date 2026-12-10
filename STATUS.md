@@ -8,7 +8,7 @@ Atualizado: 2026-12-10
 - Atalho no workspace: `C:\Users\User\Documents\Projeto Padrão\Bdroid`
   → junção para `C:\Bdroid`.
 
-## Fase atual: M3 ✅ + M4 ✅ + M5 ✅ (interface avançada: abas, painel de sliders, gizmo, fonte 5x7) — APK 0.4.0-m5 ✅
+## Fase atual: M3 ✅ + M4 ✅ + M5 ✅ + M6 (script Python) ✅ no host — APK 0.5.0-m6 ✅
 
 ### Decisões confirmadas
 - Foco inicial: **modelagem tátil** (bmesh).
@@ -542,6 +542,46 @@ layout no host.
 - **APK**: `versionCode 5`, `versionName 0.4.0-m5`; `assembleDebug` OK. Rótulos
   novos conferidos dentro de `lib/arm64-v8a/libmain.so`.
 
+### M6 — camada de script em Python ✅ no host (2026-12-10)
+
+- **`native/bdroid/bdroid_python.{hh,cpp}`**: embute o CPython e registra o
+  módulo `bdroid` via `PyImport_AppendInittab` antes de `Py_Initialize`. O
+  módulo atua sobre a malha registrada em `bdroid_python_init(mesh)`, então o
+  script e o HUD compartilham a mesma BMesh.
+  - 32 funções: primitivas, `counts`/`bounds`, seleção, extrude, inset, bevel,
+    subdivide, loop cut, smooth, delete, rotate/scale/mirror/solidify/
+    triangulate/wireframe/spin/flatten, push_undo/undo/redo, export e import.
+  - `axis` aceita `'X'/'Y'/'Z'` ou `0..2`; `scale` é uniforme sem eixo.
+  - Falha de operador vira `RuntimeError`, face inválida vira `IndexError`.
+  - `stdout`/`stderr` são redirecionados por um bootstrap para `_capture`, que
+    guarda a saída em buffer (`bdroid_python_output`). Assim `print()` do script
+    vira log e o traceback alimenta a notificação do app.
+- **Build opcional**: `-DBDROID_WITH_PYTHON=ON` liga a camada
+  (`find_package(Python3 COMPONENTS Development.Embed)` no host;
+  `-DBDROID_PYTHON_DIR=<prefixo>` no Android, copiando o `libpython` para o
+  build). Desligada, o `.cpp` compila um stub e o app funciona igual.
+- **App**: o botão `PY` (aba ARQUIVO) executa `script.py` do armazenamento,
+  empilha undo, redesenha e mostra `PY OK` ou `PY: <erro>`. O botão **só
+  aparece** quando `bdroid_python_available()`; sem Python o HUD fica com a
+  paleta de 8 botões de antes.
+- **Ferramentas**: `tools/py_run.cpp` (executa script no host, imprime saída e
+  contagens) e `tools/examples/torre.py` (pilha + torção + export OBJ).
+- **Script de build**: `tools/build-python-android.sh` compila o CPython 3.12
+  para `arm64-v8a` e `x86_64` com o NDK, gera `include/`, `libpython*.so` e o
+  zip da biblioteca padrão. Exige host POSIX.
+- **Testes de host** (build com Python): script que cria o cubo, seleciona,
+  escala em X e confere `counts()`/`bounds()`; exportação OBJ pelo script;
+  `SyntaxError` capturado como erro de uma linha. Saída esperada:
+  `[py] saida: script v=8 f=6 sel=6` e `[py] erro capturado: SyntaxError: ...`.
+- **`py_run tools/examples/torre.py`**: `torre: 48 vertices, 72 faces`,
+  `[py_run] ok: v=48 f=72 sel=72`, `torre.obj` gerado.
+- **APK**: `versionCode 6`, `versionName 0.5.0-m6`. Como o `libpython` não está
+  empacotado, o botão `PY` fica oculto no aparelho; `SCRIPT PYTHON` e
+  `SEM PYTHON` conferidos em `lib/arm64-v8a/libmain.so`.
+- **Pendência para fechar a etapa no aparelho**: rodar
+  `tools/build-python-android.sh` em Linux/macOS, empacotar `libpython` e o zip
+  da stdlib no APK e apontar `PYTHONPATH` antes de `Py_Initialize`.
+
 ### Repositório do GitHub reorganizado ✅ (2026-12-10)
 
 O repositório publicado estava com a árvore **achatada por um `unzip` sem o
@@ -569,9 +609,13 @@ com junctions de `blender` e `external/SDL`: **EXIT=0**.
    sliders do painel (toque e arrasto), `AXS` mudando o eixo de
    `ROT`/`SCL`/`MIR`, `WIR`/`GRI`, `ALL`/`NON`, `OBJ`/`STL`/`GLB` com e sem
    seleção, `CUT` com 1..4 cortes e a notificação de 3 s.
-2. Seletor de arquivo (SAF) para importar qualquer OBJ e escolher onde exportar.
-3. Simetria ao vivo, materiais/normais de face no viewport e `.blend`.
-4. Escala não-uniforme combinada (aplicar dois eixos no mesmo arrasto).
+2. **Fechar o Python no aparelho**: rodar `tools/build-python-android.sh` em
+   Linux/macOS, empacotar `libpython*.so` + zip da stdlib nas duas ABIs e
+   apontar `PYTHONPATH` antes de `Py_Initialize`; depois validar o botão `PY`
+   com `tools/examples/torre.py`.
+3. Seletor de arquivo (SAF) para importar qualquer OBJ e escolher onde exportar.
+4. Simetria ao vivo, materiais/normais de face no viewport e `.blend`.
+5. Escala não-uniforme combinada (aplicar dois eixos no mesmo arrasto).
 
 ## Bloqueios / riscos
 - **Caminho não-ASCII** com acento quebra o AGP/NDK; use um caminho curto e

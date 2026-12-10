@@ -8,12 +8,14 @@
  */
 
 #include "bdroid_api.hh"
+#include "bdroid_python.hh"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 #if !defined(__ANDROID__)
 #  include <fstream>
@@ -578,6 +580,56 @@ BDROID_EXPORT void bdroid_api_smoke()
   bdroid_mesh_counts(mesh, &gv, &ge, &gf);
   BDROID_CHECK(gv == 10 && gf == 4);
   std::remove(obj_in_path);
+#endif
+
+  /* Camada de script (só quando o build tem Python). */
+#if BDROID_WITH_PYTHON
+  {
+    bdroid_mesh_clear(mesh);
+    BDROID_CHECK(bdroid_python_available() == 1);
+    BDROID_CHECK(bdroid_python_init(mesh) == 1);
+
+    char err[512] = "";
+    const char *script =
+        "import bdroid\n"
+        "bdroid.clear()\n"
+        "bdroid.cube(2.0)\n"
+        "bdroid.select_all(True)\n"
+        "bdroid.scale(2.0, 'X')\n"
+        "c = bdroid.counts()\n"
+        "print('script v=%d f=%d sel=%d' % (c['verts'], c['faces'], c['selected']))\n"
+        "lo, hi = bdroid.bounds()\n"
+        "assert abs(hi[0] - 2.0) < 1e-4, hi\n"
+        "assert abs(hi[1] - 1.0) < 1e-4, hi\n"
+        "assert c['verts'] == 8 and c['faces'] == 6, c\n";
+    BDROID_CHECK(bdroid_python_run(script, "cubo.py", err, (int)sizeof(err)) == 1);
+
+    char out[256] = "";
+    bdroid_python_output(out, (int)sizeof(out));
+    BDROID_LOG_INFO("[py] saida: %s", out[0] != 0 ? out : "(vazia)");
+    BDROID_CHECK(std::strstr(out, "script v=8 f=6 sel=6") != nullptr);
+
+    /* O mesmo caminho do botão PY do app: exportar pelo script. */
+    const char *py_obj = "bdroid_python_test.obj";
+    const char *export_script =
+        "import bdroid\n"
+        "bdroid.export('bdroid_python_test.obj', 'obj')\n";
+    BDROID_CHECK(bdroid_python_run(export_script, "exporta.py", err, (int)sizeof(err)) == 1);
+    {
+      std::ifstream exported(py_obj);
+      BDROID_CHECK(exported.good());
+      exported.close();
+      std::remove(py_obj);
+    }
+
+    /* Exceção do script vira erro de uma linha, sem derrubar o app. */
+    err[0] = 0;
+    BDROID_CHECK(bdroid_python_run("def (", "quebrado.py", err, (int)sizeof(err)) == 0);
+    BDROID_LOG_INFO("[py] erro capturado: %s", err);
+    BDROID_CHECK(err[0] != 0);
+
+    bdroid_python_shutdown();
+  }
 #endif
 
   bdroid_mesh_free(mesh);
