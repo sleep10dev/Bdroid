@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 #include "bdroid_api.hh"
 #include "touch_hud.hh"
@@ -255,6 +256,24 @@ void main() {
 }
 )";
 
+/* Programa das linhas (grade do chão e wireframe): cor chapada por uniform. */
+static const char *kLineVertexShader = R"(#version 300 es
+layout(location = 0) in vec3 aPos;
+uniform mat4 uMVP;
+void main() {
+  gl_Position = uMVP * vec4(aPos, 1.0);
+}
+)";
+
+static const char *kLineFragmentShader = R"(#version 300 es
+precision mediump float;
+uniform vec4 uColor;
+out vec4 fragColor;
+void main() {
+  fragColor = uColor;
+}
+)";
+
 static GLuint compile_shader(GLenum type, const char *src) {
   GLuint s = glCreateShader(type);
   glShaderSource(s, 1, &src, nullptr);
@@ -271,9 +290,12 @@ static GLuint compile_shader(GLenum type, const char *src) {
 
 // ------------------------------- Malha --------------------------------
 // A malha do app vive em BMesh; aqui só convertemos para triângulos
-// (posição + normal) para o VBO.
-static const int kMaxTris = 20000;
-static float g_triangles[kMaxTris * 6 * 3];
+// (posição + normal) para o VBO. Os buffers crescem sob demanda, então uma
+// malha grande (Suzanne subdividida) não some mais por estourar um limite fixo.
+static std::vector<float> g_triangles;
+static std::vector<float> g_sel_triangles;
+static std::vector<float> g_wire_lines;
+static std::vector<float> g_grid_lines;
 
 enum Primitive {
   PRIM_CUBE,
@@ -378,6 +400,20 @@ int main(int, char **) {
   const GLint uLightDir = glGetUniformLocation(prog, "uLightDir");
   const GLint uBaseColor = glGetUniformLocation(prog, "uBaseColor");
 
+  /* Programa das linhas (grade e wireframe). */
+  GLuint line_prog = glCreateProgram();
+  {
+    GLuint lvs = compile_shader(GL_VERTEX_SHADER, kLineVertexShader);
+    GLuint lfs = compile_shader(GL_FRAGMENT_SHADER, kLineFragmentShader);
+    glAttachShader(line_prog, lvs);
+    glAttachShader(line_prog, lfs);
+    glLinkProgram(line_prog);
+    glDeleteShader(lvs);
+    glDeleteShader(lfs);
+  }
+  const GLint uLineMVP = glGetUniformLocation(line_prog, "uMVP");
+  const GLint uLineColor = glGetUniformLocation(line_prog, "uColor");
+
   GLuint vao = 0, vbo = 0;
   glGenVertexArrays(1, &vao);
   glGenBuffers(1, &vbo);
@@ -403,31 +439,92 @@ int main(int, char **) {
       1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void *)(3 * sizeof(float)));
   glBindVertexArray(0);
 
+  /* Wireframe: as arestas do bmesh viram pares de pontos para GL_LINES. */
+  GLuint wire_vao = 0, wire_vbo = 0;
+  glGenVertexArrays(1, &wire_vao);
+  glGenBuffers(1, &wire_vbo);
+  glBindVertexArray(wire_vao);
+  glBindBuffer(GL_ARRAY_BUFFER, wire_vbo);
+  glEnableVertexAttribArray(0);
+  glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void *)0);
+  glBindVertexArray(0);
+
+  int wire_line_count = 0;
+  auto upload_wireframe = [&]() {
+    int edges = 0;
+    bdroid_mesh_counts(mesh, nullptr, &edges, nullptr);
+    g_wire_lines.resize((size_t)(edges > 0 ? edges : 0) * 6);
+    wire_line_count = bdroid_mesh_edges(mesh, g_wire_lines.data(), edges);
+    if (wire_line_count < 0) {
+      wire_line_count = 0;
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, wire_vbo);
+    glBufferData(GL_ARRAY_BUFFER,
+                 (GLsizeiptr)g_wire_lines.size() * sizeof(float),
+                 g_wire_lines.data(),
+                 GL_DYNAMIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+  };
+
   int vert_count = 0;
   auto upload_mesh = [&]() {
-    vert_count = bdroid_mesh_triangles(mesh, g_triangles, kMaxTris);
+    const int needed = bdroid_mesh_triangle_count(mesh);
+    g_triangles.resize((size_t)(needed > 0 ? needed : 0) * 3 * 6);
+    vert_count = bdroid_mesh_triangles(mesh, g_triangles.data(), needed);
     if (vert_count < 0) {
-      SDL_Log("Bdroid: malha maior que o buffer de %d triangulos", kMaxTris);
+      SDL_Log("Bdroid: tesselação da malha falhou (%d triangulos)", needed);
       vert_count = 0;
     }
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
-    glBufferData(
-        GL_ARRAY_BUFFER, (GLsizeiptr)vert_count * 3 * 6 * sizeof(float), g_triangles, GL_DYNAMIC_DRAW);
+    glBufferData(GL_ARRAY_BUFFER,
+                 (GLsizeiptr)g_triangles.size() * sizeof(float),
+                 g_triangles.data(),
+                 GL_DYNAMIC_DRAW);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+    upload_wireframe();
   };
   upload_mesh();
 
   /* Destaque da seleção (suporta múltiplas faces selecionadas). */
-  static float g_sel_tris[kMaxTris * 6 * 3];
   int sel_vert_count = 0;
   auto upload_selection = [&]() {
-    const int tris = bdroid_mesh_selected_triangles(mesh, g_sel_tris, kMaxTris);
+    const int needed = bdroid_mesh_triangle_count(mesh);
+    g_sel_triangles.resize((size_t)(needed > 0 ? needed : 0) * 3 * 6);
+    const int tris = bdroid_mesh_selected_triangles(mesh, g_sel_triangles.data(), needed);
     sel_vert_count = (tris > 0) ? tris : 0;
     glBindBuffer(GL_ARRAY_BUFFER, sel_vbo);
-    glBufferData(
-        GL_ARRAY_BUFFER, (GLsizeiptr)sel_vert_count * 3 * 6 * sizeof(float), g_sel_tris, GL_DYNAMIC_DRAW);
+    glBufferData(GL_ARRAY_BUFFER,
+                 (GLsizeiptr)g_sel_triangles.size() * sizeof(float),
+                 g_sel_triangles.data(),
+                 GL_DYNAMIC_DRAW);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
   };
+
+  /* Grade do chão: gerada uma vez, no espaço do modelo (plano XY). */
+  GLuint grid_vao = 0, grid_vbo = 0;
+  glGenVertexArrays(1, &grid_vao);
+  glGenBuffers(1, &grid_vbo);
+  int grid_line_count = 0;
+  {
+    const float extent = 6.0f;
+    const int steps = 12;
+    g_grid_lines.clear();
+    for (int i = 0; i <= steps; ++i) {
+      const float t = -extent + (2.0f * extent) * (float)i / (float)steps;
+      g_grid_lines.insert(g_grid_lines.end(), {-extent, t, 0.0f, extent, t, 0.0f});
+      g_grid_lines.insert(g_grid_lines.end(), {t, -extent, 0.0f, t, extent, 0.0f});
+    }
+    grid_line_count = (int)(g_grid_lines.size() / 6);
+    glBindVertexArray(grid_vao);
+    glBindBuffer(GL_ARRAY_BUFFER, grid_vbo);
+    glBufferData(GL_ARRAY_BUFFER,
+                 (GLsizeiptr)g_grid_lines.size() * sizeof(float),
+                 g_grid_lines.data(),
+                 GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void *)0);
+    glBindVertexArray(0);
+  }
 
   bdroid_hud::HudRenderer hud;
   hud.init();
@@ -440,6 +537,12 @@ int main(int, char **) {
   int hud_page = 0;
   char hud_notice[64] = "";
   Uint32 hud_notice_until = 0;
+
+  /* Eixo das transformações (ROT/SCL/MIR/SPN), alternado pelo botão AXS. */
+  int tool_axis = 2;
+  static const char *kAxisNames[3] = {"EIXO X", "EIXO Y", "EIXO Z"};
+  bool show_wireframe = false;
+  bool show_grid = true;
 
   /* Ferramentas que agem com um toque só (sem arrastar). */
   auto is_instant_tool = [](bdroid_hud::ToolId tool) {
@@ -470,9 +573,10 @@ int main(int, char **) {
       case bdroid_hud::TOOL_MOVE:
         return bdroid_mesh_move_selected_normal(mesh, amount) != 0;
       case bdroid_hud::TOOL_ROTATE:
-        return bdroid_mesh_rotate_selected(mesh, amount, 2) != 0;
+        return bdroid_mesh_rotate_selected(mesh, amount, tool_axis) != 0;
       case bdroid_hud::TOOL_SCALE:
-        return bdroid_mesh_scale_selected(mesh, std::clamp(amount, 0.05f, 20.0f)) != 0;
+        return bdroid_mesh_scale_selected_axis(
+                   mesh, std::clamp(amount, 0.05f, 20.0f), tool_axis) != 0;
       default:
         return false;
     }
@@ -497,7 +601,7 @@ int main(int, char **) {
         ok = bdroid_mesh_delete_selected(mesh);
         break;
       case bdroid_hud::TOOL_MIRROR:
-        ok = bdroid_mesh_mirror_selected(mesh, 0, 1e-4f);
+        ok = bdroid_mesh_mirror_selected(mesh, tool_axis, 1e-4f);
         break;
       case bdroid_hud::TOOL_SOLIDIFY:
         ok = bdroid_mesh_solidify_selected(mesh, 0.15f);
@@ -509,7 +613,7 @@ int main(int, char **) {
         ok = bdroid_mesh_wireframe_selected(mesh, 0.03f);
         break;
       case bdroid_hud::TOOL_SPIN:
-        ok = bdroid_mesh_spin_selected(mesh, 6.2831853f, 12, 2);
+        ok = bdroid_mesh_spin_selected(mesh, 6.2831853f, 12, tool_axis);
         break;
       case bdroid_hud::TOOL_FLATTEN:
         ok = bdroid_mesh_flatten_selected(mesh, 1.0f);
@@ -544,6 +648,57 @@ int main(int, char **) {
   enum TouchMode { TOUCH_NONE, TOUCH_HUD, TOUCH_ORBIT, TOUCH_PAINT_SELECT, TOUCH_DRAG_TOOL, TOUCH_PINCH };
   TouchMode touch_mode = TOUCH_NONE;
 
+  /* Diretório onde o app grava e lê os modelos (armazenamento externo do app
+   * no Android; o diretório atual no host). */
+  auto storage_dir = []() -> const char * {
+#ifdef __ANDROID__
+    const char *dir = SDL_AndroidGetExternalStoragePath();
+    return (dir != nullptr && dir[0] != '\0') ? dir : ".";
+#else
+    return ".";
+#endif
+  };
+
+  /* Exporta um formato só. Havendo faces selecionadas, grava só a seleção. */
+  auto export_one = [&](bdroid_hud::ToolId id) {
+    char path[1100];
+    char notice[32];
+    const char *dir = storage_dir();
+    const int selected_only = bdroid_mesh_selected_count(mesh) > 0 ? 1 : 0;
+    const char *tag = "OBJ";
+    int ok = 0;
+
+    switch (id) {
+      case bdroid_hud::TOOL_EXPORT_STL:
+        tag = "STL";
+        std::snprintf(path, sizeof(path), "%s/bdroid_model.stl", dir);
+        ok = bdroid_mesh_export_stl_ex(mesh, path, "bdroid_mesh", selected_only);
+        break;
+      case bdroid_hud::TOOL_EXPORT_GLB:
+        tag = "GLB";
+        std::snprintf(path, sizeof(path), "%s/bdroid_model.glb", dir);
+        ok = bdroid_mesh_export_glb_ex(mesh, path, "bdroid_mesh", selected_only);
+        break;
+      default:
+        std::snprintf(path, sizeof(path), "%s/bdroid_model.obj", dir);
+        ok = bdroid_mesh_export_obj_ex(mesh, path, "bdroid_mesh", selected_only);
+        break;
+    }
+
+    SDL_Log("Bdroid: export %s ok=%d selecao=%d em %s", tag, ok, selected_only, path);
+    if (ok) {
+      std::snprintf(notice,
+                    sizeof(notice),
+                    selected_only ? "%s SEL" : "%s",
+                    tag);
+    }
+    else {
+      std::snprintf(notice, sizeof(notice), "FALHA EXP");
+    }
+    std::snprintf(hud_notice, sizeof(hud_notice), "%s", notice);
+    hud_notice_until = SDL_GetTicks() + 3000;
+  };
+
   auto handle_hud_button = [&](bdroid_hud::ToolId id) {
     switch (id) {
       case bdroid_hud::TOOL_SELECT:
@@ -553,6 +708,7 @@ int main(int, char **) {
       case bdroid_hud::TOOL_MOVE:
       case bdroid_hud::TOOL_ROTATE:
       case bdroid_hud::TOOL_SCALE:
+      case bdroid_hud::TOOL_LOOPCUT:
         active_tool = id;
         break;
       case bdroid_hud::TOOL_GRID:
@@ -601,26 +757,46 @@ int main(int, char **) {
         upload_mesh();
         upload_selection();
         break;
+      case bdroid_hud::TOOL_AXIS:
+        tool_axis = (tool_axis + 1) % 3;
+        SDL_Log("Bdroid: eixo das transformacoes = %d", tool_axis);
+        break;
+      case bdroid_hud::TOOL_VIEW_WIRE:
+        show_wireframe = !show_wireframe;
+        break;
+      case bdroid_hud::TOOL_VIEW_GRID:
+        show_grid = !show_grid;
+        break;
+      case bdroid_hud::TOOL_SELECT_ALL:
+        bdroid_mesh_select_all(mesh, 1);
+        upload_selection();
+        break;
+      case bdroid_hud::TOOL_SELECT_NONE:
+        bdroid_mesh_select_clear(mesh);
+        upload_selection();
+        break;
+      case bdroid_hud::TOOL_EXPORT_OBJ:
+      case bdroid_hud::TOOL_EXPORT_STL:
+      case bdroid_hud::TOOL_EXPORT_GLB:
+        export_one(id);
+        break;
       case bdroid_hud::TOOL_IMPORT: {
         char path[1024];
-#ifdef __ANDROID__
-        const char *dir = SDL_AndroidGetExternalStoragePath();
-#else
-        const char *dir = nullptr;
-#endif
-        if (dir != nullptr && dir[0] != '\0') {
-          std::snprintf(path, sizeof(path), "%s/bdroid_model.obj", dir);
-        } else {
-          std::snprintf(path, sizeof(path), "bdroid_model.obj");
-        }
+        std::snprintf(path, sizeof(path), "%s/bdroid_model.obj", storage_dir());
 
+        /* O import acrescenta geometria: precisa de undo como qualquer edição. */
+        const bool had_undo = bdroid_mesh_push_undo(mesh) != 0;
         const int faces = bdroid_mesh_import_obj(mesh, path);
         if (faces > 0) {
           SDL_Log("Bdroid: OBJ importado de %s (%d faces)", path, faces);
           upload_mesh();
           upload_selection();
           std::snprintf(hud_notice, sizeof(hud_notice), "OBJ IMP");
-        } else {
+        }
+        else {
+          if (had_undo) {
+            bdroid_mesh_undo(mesh);
+          }
           SDL_Log("Bdroid: falha ao importar OBJ de %s", path);
           std::snprintf(hud_notice, sizeof(hud_notice), "FALHA IMP");
         }
@@ -630,16 +806,7 @@ int main(int, char **) {
       case bdroid_hud::TOOL_EXPORT: {
         char dir_path[1024];
         char obj_path[1100], stl_path[1100], glb_path[1100];
-#ifdef __ANDROID__
-        const char *dir = SDL_AndroidGetExternalStoragePath();
-#else
-        const char *dir = nullptr;
-#endif
-        if (dir != nullptr && dir[0] != '\0') {
-          std::snprintf(dir_path, sizeof(dir_path), "%s", dir);
-        } else {
-          std::snprintf(dir_path, sizeof(dir_path), ".");
-        }
+        std::snprintf(dir_path, sizeof(dir_path), "%s", storage_dir());
         std::snprintf(obj_path, sizeof(obj_path), "%s/bdroid_model.obj", dir_path);
         std::snprintf(stl_path, sizeof(stl_path), "%s/bdroid_model.stl", dir_path);
         std::snprintf(glb_path, sizeof(glb_path), "%s/bdroid_model.glb", dir_path);
@@ -651,7 +818,8 @@ int main(int, char **) {
                 ok_obj, ok_stl, ok_glb, dir_path);
         if (ok_obj && ok_stl && ok_glb) {
           std::snprintf(hud_notice, sizeof(hud_notice), "OBJ STL GLB");
-        } else {
+        }
+        else {
           std::snprintf(hud_notice, sizeof(hud_notice), "FALHA EXP");
         }
         hud_notice_until = SDL_GetTicks() + 3000;
@@ -669,12 +837,15 @@ int main(int, char **) {
     SDL_GL_GetDrawableSize(window, &dw, &dh);
     if (dh <= 0) dh = 1;
 
-    const auto hud_buttons = bdroid_hud::build_layout(dw,
-                                                      dh,
-                                                      active_tool,
-                                                      bdroid_mesh_can_undo(mesh) != 0,
-                                                      bdroid_mesh_can_redo(mesh) != 0,
-                                                      hud_page);
+    bdroid_hud::HudState hud_state;
+    hud_state.active_tool = active_tool;
+    hud_state.can_undo = bdroid_mesh_can_undo(mesh) != 0;
+    hud_state.can_redo = bdroid_mesh_can_redo(mesh) != 0;
+    hud_state.page = hud_page;
+    hud_state.axis = tool_axis;
+    hud_state.wireframe = show_wireframe;
+    hud_state.grid = show_grid;
+    const auto hud_buttons = bdroid_hud::build_layout(dw, dh, hud_state);
 
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
@@ -731,6 +902,20 @@ int main(int, char **) {
               bdroid_mesh_face_select(mesh, f, paint_sel_value);
               upload_selection();
               touch_mode = TOUCH_PAINT_SELECT;
+            } else if (active_tool == bdroid_hud::TOOL_LOOPCUT) {
+              /* Loop cut na aresta da face mais próxima do toque. */
+              if (bdroid_mesh_push_undo(mesh)) {
+                if (bdroid_mesh_loop_cut(mesh, f, hit, 1)) {
+                  upload_mesh();
+                  upload_selection();
+                  std::snprintf(hud_notice, sizeof(hud_notice), "CUT");
+                } else {
+                  bdroid_mesh_undo(mesh);
+                  std::snprintf(hud_notice, sizeof(hud_notice), "FALHA CUT");
+                }
+                hud_notice_until = SDL_GetTicks() + 3000;
+              }
+              touch_mode = TOUCH_HUD;
             } else if (is_instant_tool(active_tool)) {
               if (bdroid_mesh_selected_count(mesh) == 0) {
                 bdroid_mesh_face_select(mesh, f, 1);
@@ -778,7 +963,7 @@ int main(int, char **) {
 
           if (touch_mode == TOUCH_ORBIT) {
             yaw += (ev.tfinger.x - last_x) * 6.0f;
-            pitch += (ev.tfinger.y - last_y) * 6.0f;
+            pitch = std::clamp(pitch + (ev.tfinger.y - last_y) * 6.0f, -1.5f, 1.5f);
           } else if (touch_mode == TOUCH_PAINT_SELECT) {
             float hit[3], nrm[3];
             const int f = pick_face_at(
@@ -874,7 +1059,7 @@ int main(int, char **) {
         case SDL_MOUSEMOTION:
           if (ev.motion.which != SDL_TOUCH_MOUSEID && (ev.motion.state & SDL_BUTTON_LMASK)) {
             yaw += ev.motion.xrel * 0.01f;
-            pitch += ev.motion.yrel * 0.01f;
+            pitch = std::clamp(pitch + ev.motion.yrel * 0.01f, -1.5f, 1.5f);
           }
           break;
         case SDL_MOUSEWHEEL:
@@ -897,17 +1082,46 @@ int main(int, char **) {
     glClearColor(0.09f, 0.09f, 0.11f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
+    /* Grade do chão, antes da malha (o z-buffer cuida da oclusão). */
+    if (show_grid && grid_line_count > 0) {
+      glUseProgram(line_prog);
+      glUniformMatrix4fv(uLineMVP, 1, GL_FALSE, mvp.m);
+      glUniform4f(uLineColor, 0.30f, 0.32f, 0.38f, 1.0f);
+      glBindVertexArray(grid_vao);
+      glDrawArrays(GL_LINES, 0, grid_line_count * 2);
+      glBindVertexArray(0);
+    }
+
     glUseProgram(prog);
     glUniformMatrix4fv(uMVP, 1, GL_FALSE, mvp.m);
     glUniformMatrix3fv(uNormalMat, 1, GL_FALSE, normal_mat);
     glUniform3f(uLightDir, 0.4f, 0.7f, 1.0f);
     glUniform3f(uBaseColor, 0.85f, 0.52f, 0.30f);
+    if (show_wireframe) {
+      /* Empurra a superfície para trás para as arestas não brigarem com ela. */
+      glEnable(GL_POLYGON_OFFSET_FILL);
+      glPolygonOffset(1.0f, 1.0f);
+    }
     glBindVertexArray(vao);
     glDrawArrays(GL_TRIANGLES, 0, vert_count * 3);
     glBindVertexArray(0);
+    if (show_wireframe) {
+      glDisable(GL_POLYGON_OFFSET_FILL);
+    }
+
+    /* Wireframe das arestas do bmesh (WIR na página 3). */
+    if (show_wireframe && wire_line_count > 0) {
+      glUseProgram(line_prog);
+      glUniformMatrix4fv(uLineMVP, 1, GL_FALSE, mvp.m);
+      glUniform4f(uLineColor, 0.10f, 0.10f, 0.12f, 1.0f);
+      glBindVertexArray(wire_vao);
+      glDrawArrays(GL_LINES, 0, wire_line_count * 2);
+      glBindVertexArray(0);
+    }
 
     /* Destaque das faces selecionadas, por cima (polygon offset evita z-fight). */
     if (sel_vert_count > 0) {
+      glUseProgram(prog);
       glEnable(GL_POLYGON_OFFSET_FILL);
       glPolygonOffset(-1.0f, -1.0f);
       glUniform3f(uBaseColor, 1.0f, 0.78f, 0.15f);
@@ -922,11 +1136,12 @@ int main(int, char **) {
     char status_buf[64];
     std::snprintf(status_buf,
                   sizeof(status_buf),
-                  "%s V%d F%d S%d",
+                  "%s V%d F%d S%d %s",
                   kPrimitiveNames[current_primitive],
                   mv,
                   mf,
-                  bdroid_mesh_selected_count(mesh));
+                  bdroid_mesh_selected_count(mesh),
+                  kAxisNames[tool_axis]);
 
     if (hud_notice[0] != '\0') {
       if (SDL_GetTicks() < hud_notice_until) {
@@ -947,6 +1162,11 @@ int main(int, char **) {
   glDeleteBuffers(1, &sel_vbo);
   glDeleteVertexArrays(1, &sel_vao);
   glDeleteProgram(prog);
+  glDeleteProgram(line_prog);
+  glDeleteBuffers(1, &wire_vbo);
+  glDeleteVertexArrays(1, &wire_vao);
+  glDeleteBuffers(1, &grid_vbo);
+  glDeleteVertexArrays(1, &grid_vao);
   SDL_GL_DeleteContext(gl);
   SDL_DestroyWindow(window);
   SDL_Quit();

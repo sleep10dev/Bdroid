@@ -1,6 +1,6 @@
 # STATUS — Bdroid
 
-Atualizado: 2026-12-03
+Atualizado: 2026-12-10
 
 ## Local do projeto (importante)
 - **Build oficial:** `C:\Bdroid`  (caminho ASCII e curto — o AGP/NDK recusam
@@ -8,7 +8,7 @@ Atualizado: 2026-12-03
 - Atalho no workspace: `C:\Users\User\Documents\Projeto Padrão\Bdroid`
   → junção para `C:\Bdroid`.
 
-## Fase atual: M4 ✅ (ferramentas táteis, seleção múltipla, undo/redo) + M3 parcial (exportação OBJ)
+## Fase atual: M4 ✅ + M3 ✅ + M3.2 ✅ + M3.3 ✅ + M3.4 ✅ (exportação por formato e da seleção, eixo único, grade/wireframe) — APK 0.3.1-m3d ✅
 
 ### Decisões confirmadas
 - Foco inicial: **modelagem tátil** (bmesh).
@@ -344,17 +344,194 @@ Atualizado: 2026-12-03
   (a árvore para `Downloads\blender-main` e o SDK via junction em
   `%LOCALAPPDATA%\Android\Sdk`). Sem isso o build não recompilava.
 
+### M3.2 — GLB/STL, importação OBJ, primitivas e ferramentas novas ✅ no host (2026-12-03)
+- **Primitivas novas** (`bdroid_mesh_primitive_grid` = `create_grid` com
+  `x_segments`/`y_segments`/`size`; `bdroid_mesh_primitive_monkey` =
+  `create_monkey` escalado por matriz). Grid 3×3 → 16 v / 9 f; Suzanne →
+  507 v / 500 f.
+- **Pivô e transformações** (`bdroid_mesh_selection_center`,
+  `bdroid_mesh_rotate_selected`, `bdroid_mesh_scale_selected`,
+  `bdroid_mesh_mirror_selected`):
+  - pivô = média dos centros das faces selecionadas; sem seleção cai para o
+    centro da caixa da malha;
+  - rotação por `rotate` (matriz de eixo-ângulo em `space` identidade);
+  - escala por `transform` com `T(cent)·S·T(-cent)` embutido na matriz;
+  - espelhamento por `mirror` (solda `merge_dist` no plano do eixo).
+- **Ferramentas da segunda página**: `solidify` (`bdroid_mesh_solidify_selected`),
+  `triangulate` (BEAUTY), `wireframe`, `spin` (revolução em torno do centro,
+  `use_merge` só em volta completa) e `flatten` (`FLATTEN_BEST_FIT`).
+  - `convex_hull` **não** entra: `bmo_convex_hull_def` está sob
+    `#ifdef WITH_BULLET` e não é compilado.
+- **Exportação/importação sem dependências externas:**
+  - `bdroid_mesh_export_stl`: STL binário (80 B de cabeçalho + contagem +
+    50 B por triângulo, normal da face);
+  - `bdroid_mesh_export_glb`: glTF 2.0 binário com POSITION/NORMAL e índices
+    `uint32`, um buffer, chunks alinhados em 4 bytes;
+  - `bdroid_mesh_import_obj`: lê `v`/`f` (ignora `vn`/`vt`/grupos, aceita
+    índices negativos) e **acrescenta** à malha; desfaz os vértices se nenhuma
+    face for válida.
+- **Smoke test** (`bdroid_api_smoke.cpp`): asserções para grid, monkey,
+  pivô/escala/rotação (bounds 0,5 e 45°), espelhamento (32 v / 18 f),
+  solidify (16 v / 12 f), triangulate (18 f), wireframe, spin, flatten
+  (achatamento medido pelo determinante da covariância / traço³, invariante a
+  rotação — o plano de melhor ajuste de um cubo não é alinhado aos eixos),
+  STL (684 B = 84 + 12×50), GLB (magic `glTF`, v2, `total == tamanho`,
+  `POSITION`/`indices` no JSON) e OBJ importado duas vezes (5 v / 2 f →
+  10 v / 4 f). `bmesh_smoke_host.exe`: **EXIT=0**.
+
+### M3.2 — HUD em 3 páginas e app ligado nas ferramentas novas ✅ (2026-12-03)
+- **`touch_hud.hh`:**
+  - `build_layout(..., int page)` com `kBottomSlots = 8` e `kHudPages = 3`;
+    a grade de botões é sempre de 8 colunas, então o tamanho não muda ao
+    trocar de página.
+  - Página 1 (`P1`): `SEL EXT INS BEV MOV SUB SMO DEL` (inalterada).
+  - Página 2 (`P2`): `GRD MON ROT SCL MIR SOL TRI NET`.
+  - Página 3 (`P3`): `SPN FLT IMP` (as colunas sobrando ficam vazias).
+  - Topo agora tem 5 botões: `UND RED PRM EXP` + `P1/P2/P3` (`TOOL_PAGE`
+    cicla as páginas; o rótulo mostra a página atual).
+  - Rótulos só usam glifos existentes na fonte 3×5 (sem `K`/`Q`/`W`/`Z`);
+    por isso "NET" (treliça) em vez de "WIR".
+- **`main.cpp`:**
+  - `PRIM_GRID`/`PRIM_MONKEY` entram no ciclo do `PRM`; `GRD`/`MON` criam a
+    primitiva direto (limpam seleção e histórico).
+  - `ROT`/`SCL` são ferramentas de arrastar: `ROT` usa `dx * 3 rad` em Z,
+    `SCL` usa `exp(-dy * 2,5)`; toque curto aplica 15° e ×1,25.
+  - `MIR` (X, solda 1e-4), `SOL` (0,15), `TRI`, `NET` (0,03), `SPN` (2π,
+    12 passos, Z) e `FLT` (fator 1) entram como ferramentas instantâneas
+    (`is_instant_tool`), com undo automático se o operador falhar.
+  - `IMP` lê `bdroid_model.obj` da pasta externa do app e acrescenta à malha;
+    `EXP` grava OBJ + STL + GLB de uma vez e mostra `OBJ STL GLB`.
+- **Build Android:** `clean assembleDebug` OK para `arm64-v8a` e `x86_64`.
+  APK **9,64 MiB** (10.104.276 bytes); `libmain.so` arm64 **1,43 MiB**
+  (stripped). Versão do app: `versionCode 2`, `versionName 0.2.0-m3`.
+  Cópia pronta em `C:\Bdroid\Bdroid.apk`
+  (`sha256 6b77be2a…b4175a`).
+  Símbolos novos conferidos no `.so` do APK (`bdroid_mesh_export_glb`,
+  `export_stl`, `import_obj`, `primitive_grid`, `primitive_monkey`,
+  `flatten_selected`, `spin_selected`, `mirror_selected`, ...), todos locais
+  (`t`) como planejado; os rótulos `OBJ STL GLB`, `GRD`, `MON`, `ROT`, `SCL`,
+  `MIR`, `SOL`, `TRI`, `NET`, `SPN`, `FLT`, `IMP`, `P1`/`P2`/`P3` também estão
+  no binário.
+- **Ambiente (três bloqueios resolvidos):**
+  1. `JAVA_HOME` não estava definido e não havia `java` no PATH.
+  2. **Gradle 8.1.1 não roda no JDK 21** (major 65): ao invalidar o cache de
+     script (por exemplo, editando `build.gradle`), o build falha com
+     "Unsupported class file major version 65". Instalado o **JDK 17.0.21.1**
+     em `C:\Users\User\AppData\Local\Programs\jdk-17\jdk-17.0.21.1+2` e usado
+     como `JAVA_HOME`; o JDK 21 continua instalado para outras tarefas.
+  3. `cmake.exe` do SDK saía com `0xC0000135` (`STATUS_DLL_NOT_FOUND`) porque
+     o **Visual C++ Redistributable** não estava instalado (faltavam
+     `msvcp140.dll`/`vcruntime140.dll` no System32). Instalado
+     `vc_redist.x64.exe` (aka.ms/vs/17/release) em modo silencioso.
+  Sem o item 3 o Gradle falha no link de `libbdroid_api.a` com "ninja:
+  subcommand failed" e nenhuma mensagem — o erro real é o `cmake -E rm` do
+  passo de link.
+
+### M3.3 — loop cut dedicado ✅ (2026-12-05)
+- **Núcleo** (`bdroid_mesh_loop_cut(mesh, face_index, local_point, cuts)`):
+  - escolhe a aresta da face mais próxima do toque
+    (`dist_squared_to_line_segment_v3`);
+  - percorre o anel de faces quádruplas (`collect_edge_ring`): a aresta oposta
+    de cada quad, crescendo para as duas pontas e parando no contorno, em
+    n-gon ou quando o anel fecha;
+  - subdivide as arestas do anel (`subdivide_edges` com `use_grid_fill` e
+    `use_single_edge`) e deixa as faces criadas selecionadas;
+  - face não-quad (triângulo/n-gon) não tem anel: cai no corte local,
+    subdividindo as arestas da própria face.
+- **Smoke test host:** cubo 8v/12e/6f → **12v/20e/10f** (4 novas arestas de
+  volta), grade 3x3 → **20v/31e/12f**, n-gon(3) → **6v/9e/4f**.
+  `build-host-msys2.sh` com **EXIT=0**.
+- **App:** `CUT` na página 3 (`P3`), ao lado de `SPN FLT IMP`. O toque na face
+  faz o corte com undo automático se falhar e avisa `CUT`/`FALHA CUT`.
+- **APK:** `versionCode 3`, `versionName 0.3.0-m3c`; build `assembleDebug` OK
+  para `arm64-v8a`/`x86_64`. `libmain.so` arm64 **1.501.064 bytes** (stripped);
+  APK **10.104.964 bytes**, `sha256 cd6fb9d6…42b1fd`. Símbolo
+  `bdroid_mesh_loop_cut` (`t`) conferido no `.so` não-stripped e o rótulo
+  `CUT` fundido em `FALHA CUT` no binário.
+
+### Pacote essencial ✅ (2026-12-05)
+- `source-essencial` (árvore de trabalho) e o espelho extraído em
+  `Bdroid-source-essencial\Bdroid-source-essencial` sincronizados: **426
+  arquivos, ≈7,39 MB**; sem build, APK, `blender/` ou SDL.
+- Build host a partir do espelho, com junctions temporárias de `blender` e
+  `external/SDL` (removidas antes do zip): **EXIT=0**, incluindo os três casos
+  de loop cut (cubo, grade e n-gon).
+- Zip `Bdroid-source-essencial.zip`: **437 entradas** (426 arquivos + 11
+  pastas, raiz `Bdroid-source-essencial\`), ≈1,68 MB. O SHA-256 é informado na
+  entrega, porque o hash não pode ficar dentro do próprio pacote.
+
+### M3.4 — exportação por formato, eixo único e viewport com grade/wireframe ✅ (2026-12-10)
+
+- **API C** (`native/bdroid/bdroid_api.hh`):
+  - `bdroid_mesh_edges(mesh, out, max_edges)`: arestas como pares de posições,
+    para o wireframe do viewport em `GL_LINES`. Devolve -1 se o buffer não
+    couber (o app dimensiona por `bdroid_mesh_counts`).
+  - `bdroid_mesh_scale_selected_axis(mesh, factor, axis)`: escala só em um eixo,
+    em torno do pivô da seleção (o `S` + `X` do Blender).
+  - `bdroid_mesh_export_{obj,stl,glb}_ex(..., int selected_only)`: exportação
+    filtrada pela seleção. As funções antigas viraram invólucros de
+    `selected_only = 0`, então a ABI existente não mudou.
+- **Exportação reescrita sobre uma malha de exportação única** (`ExportMesh`):
+  só os vértices usados entram no arquivo, remapeados a partir de zero; os
+  polígonos originais alimentam o OBJ e a tesselação (`BM_face_calc_tessellation`)
+  alimenta STL/GLB. Isso acabou com o desperdício de vértices soltos no GLB.
+- **HUD em 4 páginas** (`android/app/src/main/cpp/touch_hud.hh`):
+  - `P3`: `SPN FLT IMP CUT OBJ STL GLB WIR` — exportação individual por formato.
+  - `P4`: `GRI AXS ALL NON` — grade do chão, eixo (X/Y/Z), selecionar tudo e
+    limpar seleção. Os botões de interruptor mostram o estado no realce.
+  - `build_layout` passou a receber `HudState` (ferramenta ativa, undo/redo,
+    página, eixo, wireframe, grade) em vez de uma lista de argumentos soltos.
+  - Fonte 3x5 ganhou `W` e `Z`.
+- **Viewport** (`main.cpp`):
+  - programa de linhas próprio (posição + cor por uniform) desenhando a grade
+    no plano XY e o wireframe das arestas;
+  - `glPolygonOffset` afasta a superfície quando o wireframe está ligado;
+  - buffers de triângulos/seleção/arestas em `std::vector` redimensionados pela
+    contagem real (acabou o teto fixo de 20.000 triângulos e os 2 buffers
+    estáticos de ~1,4 MB cada);
+  - o pitch da órbita é limitado a ±1,5 rad;
+  - importação e exportação usam um único `storage_dir()`, e o import empilha
+    undo (com rollback se o arquivo não abrir).
+- **Testes** (`native/tests/bdroid_api_smoke.cpp`): novos casos para arestas
+  (12 no cubo, buffer curto devolve -1), exportação só da seleção (1 face ->
+  4 v / 1 f / 2 triângulos, e 0 sem seleção) e escala por eixo
+  (X dobra, Y e Z intactos).
+- **Verificação**: build host `bmesh_smoke_host.exe` **EXIT=0** com todos os
+  casos, e `assembleDebug` OK (`versionCode 4`, `versionName 0.3.1-m3d`).
+
+### Repositório do GitHub reorganizado ✅ (2026-12-10)
+
+O repositório publicado estava com a árvore **achatada por um `unzip` sem o
+prefixo `native/`**: `bdroid/`, `shims/` e `tests/` caíram na raiz, `Eigen` foi
+espalhado em `arch/`, `Cholesky/`, `functors/`, `CholmodSupport/`, e um segundo
+projeto Android ficou em `app/` além de `android/`. Faltavam
+`native/CMakeLists.txt` e os scripts de build, então o pacote não compilava.
+
+A árvore agora é a do pacote essencial:
+
+```text
+android/          app Android (Gradle + CMake)
+native/           CMakeLists.txt, bdroid/, shims/, tests/, third_party/
+docs/ patches/ tools/ external/
+preparar.ps1      junctions para blender/ e external/SDL
+README.md STATUS.md LICENSE LICENSES/
+```
+
+`native/third_party` (Eigen 3.4.0 + fmt 11.0.2) voltou ao lugar, então o build
+funciona logo após o clone e o `preparar.ps1`. Build a partir do clone,
+com junctions de `blender` e `external/SDL`: **EXIT=0**.
+
 ### Próximo passo exato
-1. Conectar um aparelho/emulador (`adb devices`) e validar os gestos no APK:
-   seleção múltipla (`SEL`), preview ao vivo (`EXT`/`INS`/`BEV`/`MOV`),
-   ações instantâneas (`SUB`/`SMO`/`DEL`), `UND`/`RED`, pinça de zoom e `EXP`
-   (conferir `Android/data/org.bdroid/files/bdroid_model.obj`).
-2. Continuar **M3**: exportar **GLB** (binário, para visualizadores web) e/ou
-   importar OBJ; depois ferramentas adicionais (escala/rotação por pivô,
-   loop cut dedicado, grid/wireframe M5).
+1. Conectar um aparelho/emulador (`adb devices`) e validar no APK as quatro
+   páginas do HUD: `AXS` mudando o eixo de `ROT`/`SCL`/`MIR`, `WIR`/`GRI` no
+   viewport, `ALL`/`NON`, `OBJ`/`STL`/`GLB` (com e sem seleção) e `CUT`.
+2. Continuar **M3/M5**: seletor de arquivo (SAF) para importar qualquer OBJ,
+   simetria ao vivo, materiais no viewport e `.blend`.
+3. Escala não-uniforme combinada (aplicar dois eixos no mesmo arrasto).
 
 ## Bloqueios / riscos
-- **Caminho não-ASCII** já resolvido movendo para `C:\Bdroid`.
+- **Caminho não-ASCII** com acento quebra o AGP/NDK; use um caminho curto e
+  ASCII (por exemplo `C:\Bdroid`) para gerar o APK.
 - **Dependências nativas** p/ Android/bionic não existem prontas — é o maior
   esforço (M1).
 - **GPU**: viewport próprio em GLES 3; o `draw`/`gpu` desktop fica de fora por ora.

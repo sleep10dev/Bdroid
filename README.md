@@ -19,18 +19,26 @@ transformações e exportar seus modelos diretamente pelo celular. Toda a
 geometria nasce e é editada em BMesh, com os mesmos operadores que o Blender usa
 por baixo.
 
-## ✨ Novidades da versão 0.3.0-m3c
+## ✨ Novidades da versão 0.3.1-m3d
 
-- ✂️ **Loop Cut (`CUT`)**: toque em uma face e o app escolhe a aresta mais
-  próxima, percorre o anel de quads em volta dela e corta a malha com uma nova
-  volta de arestas. Em triângulos e n-gons, onde não existe anel, o corte é
-  feito na própria face. Undo automático se o corte falhar.
-- 🧪 **Testes de precisão**: o loop cut é verificado no host com contagens
-  exatas de vértices, arestas e faces — cubo, grade e n-gon.
-- 📱 **HUD atualizado**: o botão `CUT` entrou na página 3, ao lado de `SPN`,
-  `FLT` e `IMP`, mantendo os botões grandes e acessíveis.
-- 📦 **APK novo**: `0.3.0-m3c`, para `arm64-v8a` e `x86_64`, pronto em
-  `Bdroid.apk`.
+- 🎯 **Eixo de transformação (`AXS`)**: o botão na página 4 alterna X, Y e Z.
+  Girar (`ROT`), escalar (`SCL`), espelhar (`MIR`) e revolver (`SPN`) passam a
+  usar o eixo escolhido; o eixo atual aparece no canto superior esquerdo.
+- 📤 **Exportação individual (`OBJ` / `STL` / `GLB`)**: cada formato tem o seu
+  botão na página 3, além do `EXP` que continua gravando os três de uma vez.
+- 🔎 **Exportar só a seleção**: havendo faces selecionadas, qualquer exportação
+  grava apenas elas — índices, normais e limites são recalculados para a região.
+- 👁️ **Grade e wireframe no viewport**: `GRI` (página 4) mostra a grade do chão
+  e `WIR` (página 3) sobrepõe as arestas da malha. Ambos são interruptores.
+- ✅ **Seleção em massa**: `ALL` e `NON` (página 4) marcam ou limpam todas as
+  faces de uma vez.
+- 🧱 **Malhas grandes**: os buffers do viewport crescem sob demanda, então
+  Suzanne subdividida não desaparece mais por excesso de triângulos.
+- ↩️ **Importação com undo**: um OBJ importado agora pode ser desfeito como
+  qualquer outra edição, e falhas de leitura não deixam snapshot órfão.
+- 🔒 **Câmera estável**: a órbita é limitada para a cena não virar de cabeça
+  para baixo.
+- 📦 **APK novo**: `0.3.1-m3d`, para `arm64-v8a` e `x86_64`.
 
 ## 🧰 Ferramentas disponíveis
 
@@ -38,14 +46,16 @@ por baixo.
 - 🛠️ **Modelagem**: extrusão, inset, bevel, mover, subdividir, suavizar,
   apagar e loop cut.
 - 🔄 **Transformações**: girar, escalar, espelhar, dar espessura (solidify),
-  triangular, treliça, revolução e achatar — sempre em torno do pivô da
-  seleção.
-- 👆 **Seleção**: toque para selecionar, pintar para marcar várias faces e
-  destaque visual das faces escolhidas.
-- 🎥 **Viewport**: órbita com um dedo, zoom por pinça e câmera orbital.
+  triangular, treliça, revolução e achatar — em torno do pivô da seleção e no
+  eixo escolhido em `AXS`.
+- 👆 **Seleção**: toque para selecionar, pintar para marcar várias faces,
+  destaque visual das faces escolhidas, além de `ALL`/`NON`.
+- 🎥 **Viewport**: órbita com um dedo, zoom por pinça, câmera orbital limitada,
+  grade do chão (`GRI`) e wireframe (`WIR`).
 - 🕘 **Histórico**: desfazer e refazer por snapshots da malha.
 - 📦 **Arquivos**: exportação para OBJ, STL binário (impressão 3D) e glTF 2.0
-  binário (`.glb`), além de importação de OBJ.
+  binário (`.glb`) — por formato ou de uma vez, da malha inteira ou só da
+  seleção — e importação de OBJ.
 
 ## 🛠️ O que ainda está por vir?
 
@@ -53,10 +63,9 @@ O desenvolvimento continua! Estas são algumas das funcionalidades planejadas:
 
 - 📲 Testes em dispositivos Android reais.
 - 📂 Seleção de arquivos em qualquer pasta do aparelho (SAF).
-- 🎯 Controles individuais de rotação e escala por eixo.
-- 📤 Exportação apenas da seleção, com ajustes de eixo e escala.
+- 📐 Escala não-uniforme por eixo combinada (X, Y e Z ao mesmo tempo).
 - 💾 Suporte para abrir e salvar arquivos `.blend`.
-- 👁️ Melhorias no viewport: grade, wireframe e materiais.
+- 👁️ Melhorias no viewport: materiais, normais de face e eixos globais.
 - 🪞 Simetria em tempo real.
 - 🎨 Seleção por vértices, arestas e caixa.
 - 📦 Versão de release assinada e testes no dispositivo.
@@ -70,8 +79,8 @@ O desenvolvimento continua! Estas são algumas das funcionalidades planejadas:
 | Integração do núcleo Blender | ✅ Concluída |
 | Visualização de malhas 3D | ✅ Concluída |
 | Ferramentas de modelagem tátil | ✅ Concluída |
-| Importação e exportação | 🟡 Parcial |
-| Interface visual avançada | ⏳ Pendente |
+| Importação e exportação | ✅ Concluída |
+| Interface visual avançada | 🟡 Em andamento |
 | Suporte a Python | ⏳ Pendente |
 
 Legenda: ✅ Concluído · 🟡 Em andamento · ⏳ Ainda não iniciado
@@ -83,3 +92,7 @@ e editar modelos diretamente pelo celular.
 
 Bdroid — O poder da modelagem 3D na palma da sua mão.
 
+---
+
+Licença GPLv3, por derivar do Blender. Ao distribuir o APK, o código-fonte
+correspondente precisa estar disponível.

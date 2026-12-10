@@ -1,14 +1,20 @@
-# Dependências grandes (não versionadas)
+# Dependências grandes (não versionadas; ver preparar.ps1 e external/README.md)
 /blender/
 /external/SDL/
 
-# Builds
-/native/build-*/
-/android/build/
-/android/app/build/
-/android/.gradle/
-/android/.cxx/
+# Builds (Gradle, CMake/NDK, host)
+build/
+build-*/
+.gradle/
+.cxx/
+/local.properties
 /android/local.properties
+
+# Assinatura: nunca versionar
+keystore/
+keystore.properties
+*.jks
+*.keystore
 
 # Artefatos
 *.apk
@@ -26,6 +32,7 @@
 .vs/
 .vscode/
 *.user
+.vscode
 
 # Logs temporários
-build-log.txt
+build-log*.txt

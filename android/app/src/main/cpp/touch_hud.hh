@@ -34,6 +34,16 @@ enum ToolId {
   TOOL_SPIN,
   TOOL_FLATTEN,
   TOOL_IMPORT,
+  TOOL_LOOPCUT,
+  TOOL_EXPORT_OBJ,
+  TOOL_EXPORT_STL,
+  TOOL_EXPORT_GLB,
+  /* quarta página: opções de visualização e seleção */
+  TOOL_VIEW_WIRE,
+  TOOL_VIEW_GRID,
+  TOOL_AXIS,
+  TOOL_SELECT_ALL,
+  TOOL_SELECT_NONE,
   /* utilidade */
   TOOL_PAGE,
   TOOL_COUNT
@@ -71,8 +81,10 @@ inline uint16_t glyph_bits(char ch) {
     case 'T': return 0b111010010010010;
     case 'U': return 0b101101101101111;
     case 'V': return 0b101101101101010;
+    case 'W': return 0b101101111111101;
     case 'X': return 0b101101010101101;
     case 'Y': return 0b101101010010010;
+    case 'Z': return 0b111001010100111;
     case '0': return 0b111101101101111;
     case '1': return 0b010110010010111;
     case '2': return 0b111001111100111;
@@ -253,19 +265,26 @@ void main() {
 /* Ferramentas por página da barra inferior. A grade de botões é sempre de 8
  * colunas, para o tamanho dos botões não mudar ao trocar de página. */
 constexpr int kBottomSlots = 8;
-constexpr int kHudPages = 3;
+constexpr int kHudPages = 4;
 
 inline const char *page_label(int page) {
-  static const char *kLabels[kHudPages] = {"P1", "P2", "P3"};
+  static const char *kLabels[kHudPages] = {"P1", "P2", "P3", "P4"};
   return kLabels[((page % kHudPages) + kHudPages) % kHudPages];
 }
 
-inline std::vector<Button> build_layout(int w,
-                                        int h,
-                                        ToolId active_tool,
-                                        bool can_undo,
-                                        bool can_redo,
-                                        int page) {
+/** Opções persistentes da sessão que os botões precisam refletir. */
+struct HudState {
+  ToolId active_tool;
+  bool can_undo;
+  bool can_redo;
+  int page;
+  /** 0 = X, 1 = Y, 2 = Z: eixo das transformações e do espelho. */
+  int axis;
+  bool wireframe;
+  bool grid;
+};
+
+inline std::vector<Button> build_layout(int w, int h, const HudState &state) {
   std::vector<Button> out;
   const float min_dim = (float)(w < h ? w : h);
   const float margin = min_dim * 0.018f;
@@ -287,16 +306,41 @@ inline std::vector<Button> build_layout(int w,
   static const char *kPage1Labels[kBottomSlots] = {
       "GRD", "MON", "ROT", "SCL", "MIR", "SOL", "TRI", "NET"};
 
-  /* Página 2: revolução, achatamento e importação. */
+  /* Página 2: revolução, achatamento, importação, loop cut e exportações
+   * individuais (uma por formato, em vez do EXP que grava os três). */
   static const ToolId kPage2[kBottomSlots] = {
-      TOOL_SPIN, TOOL_FLATTEN, TOOL_IMPORT, TOOL_COUNT, TOOL_COUNT, TOOL_COUNT, TOOL_COUNT, TOOL_COUNT};
+      TOOL_SPIN, TOOL_FLATTEN, TOOL_IMPORT, TOOL_LOOPCUT,
+      TOOL_EXPORT_OBJ, TOOL_EXPORT_STL, TOOL_EXPORT_GLB, TOOL_VIEW_WIRE,
+  };
   static const char *kPage2Labels[kBottomSlots] = {
-      "SPN", "FLT", "IMP", "", "", "", "", ""};
+      "SPN", "FLT", "IMP", "CUT", "OBJ", "STL", "GLB", "WIR"};
 
-  const int safe_page = ((page % kHudPages) + kHudPages) % kHudPages;
-  const ToolId *ids = (safe_page == 1) ? kPage1 : (safe_page == 2) ? kPage2 : kPage0;
-  const char **labels =
-      (safe_page == 1) ? kPage1Labels : (safe_page == 2) ? kPage2Labels : kPage0Labels;
+  /* Página 3: opções de visualização e seleção. */
+  static const ToolId kPage3[kBottomSlots] = {
+      TOOL_VIEW_GRID, TOOL_AXIS, TOOL_SELECT_ALL, TOOL_SELECT_NONE,
+      TOOL_COUNT,     TOOL_COUNT, TOOL_COUNT,     TOOL_COUNT,
+  };
+  static const char *kPage3Labels[kBottomSlots] = {
+      "GRI", "AXS", "ALL", "NON", "", "", "", ""};
+
+  const int safe_page = ((state.page % kHudPages) + kHudPages) % kHudPages;
+  const ToolId *ids = kPage0;
+  const char **labels = kPage0Labels;
+  if (safe_page == 1) {
+    ids = kPage1;
+    labels = kPage1Labels;
+  }
+  else if (safe_page == 2) {
+    ids = kPage2;
+    labels = kPage2Labels;
+  }
+  else if (safe_page == 3) {
+    ids = kPage3;
+    labels = kPage3Labels;
+  }
+
+  /* O botão AXS mostra o eixo atual, que é o que ROT/SCL/MIR/SPN usam. */
+  static const char *kAxisTag[3] = {"X", "Y", "Z"};
 
   const float usable_w = (float)w - margin * 2.0f;
   const float bw = (usable_w - gap * (kBottomSlots - 1)) / kBottomSlots;
@@ -314,9 +358,20 @@ inline std::vector<Button> build_layout(int w,
     b.y = by;
     b.w = bw;
     b.h = bh;
-    b.active = (ids[i] == active_tool);
+    b.active = (ids[i] == state.active_tool);
     b.enabled = true;
     b.accent_danger = (ids[i] == TOOL_DELETE);
+
+    if (ids[i] == TOOL_AXIS) {
+      b.label = kAxisTag[(state.axis >= 0 && state.axis < 3) ? state.axis : 0];
+      b.active = true;
+    }
+    else if (ids[i] == TOOL_VIEW_WIRE) {
+      b.active = state.wireframe;
+    }
+    else if (ids[i] == TOOL_VIEW_GRID) {
+      b.active = state.grid;
+    }
     out.push_back(b);
   }
 
@@ -326,7 +381,7 @@ inline std::vector<Button> build_layout(int w,
   const float uy = margin;
   const ToolId top_ids[5] = {TOOL_UNDO, TOOL_REDO, TOOL_PRIM, TOOL_EXPORT, TOOL_PAGE};
   const char *top_labels[5] = {"UND", "RED", "PRM", "EXP", page_label(safe_page)};
-  const bool top_enabled[5] = {can_undo, can_redo, true, true, true};
+  const bool top_enabled[5] = {state.can_undo, state.can_redo, true, true, true};
 
   for (int i = 0; i < 5; ++i) {
     Button b{};
