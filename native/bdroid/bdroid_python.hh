@@ -29,9 +29,13 @@ int bdroid_python_available(void);
  * Sobe o interpretador (uma vez) e registra `mesh` como alvo do módulo
  * `bdroid`. Chamadas seguintes só trocam a malha.
  *
+ * \param home: instalação do Python (o diretório que tem `encodings/` e
+ *              `lib-dynload/`). No Android é `filesDir/python313`, extraído
+ *              dos assets na primeira execução. nullptr usa o Python da
+ *              máquina (host).
  * \return 1 em caso de sucesso.
  */
-int bdroid_python_init(BdroidMesh *mesh);
+int bdroid_python_init(BdroidMesh *mesh, const char *home);
 
 /**
  * Executa `source` no interpretador já inicializado.
@@ -52,7 +56,7 @@ int bdroid_python_run_file(const char *path, char *r_err, int err_len);
 /**
  * Copia a saída do script (stdout/stderr, já capturados) para `buf`.
  *
- * eturn o tamanho total da saída (pode ser maior que `len`).
+ * \return o tamanho total da saída (pode ser maior que `len`).
  */
 int bdroid_python_output(char *buf, int len);
 

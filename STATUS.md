@@ -8,7 +8,7 @@ Atualizado: 2026-12-10
 - Atalho no workspace: `C:\Users\User\Documents\Projeto Padrão\Bdroid`
   → junção para `C:\Bdroid`.
 
-## Fase atual: M3 ✅ + M4 ✅ + M5 ✅ + M6 (script Python) ✅ no host — APK 0.5.0-m6 ✅
+## Fase atual: M3 ✅ + M4 ✅ + M5 ✅ + M6 ✅ + M7 (Python no APK) ✅ — APK 0.5.0-m7 ✅
 
 ### Decisões confirmadas
 - Foco inicial: **modelagem tátil** (bmesh).
@@ -578,9 +578,43 @@ layout no host.
 - **APK**: `versionCode 6`, `versionName 0.5.0-m6`. Como o `libpython` não está
   empacotado, o botão `PY` fica oculto no aparelho; `SCRIPT PYTHON` e
   `SEM PYTHON` conferidos em `lib/arm64-v8a/libmain.so`.
-- **Pendência para fechar a etapa no aparelho**: rodar
-  `tools/build-python-android.sh` em Linux/macOS, empacotar `libpython` e o zip
-  da stdlib no APK e apontar `PYTHONPATH` antes de `Py_Initialize`.
+- ~~Pendência para fechar a etapa no aparelho~~ → resolvida em M7
+  (`tools/fetch_python_android.py`; o `libpython` agora vai no APK).
+
+### M7 — o interpretador Python dentro do APK ✅ (2026-12-10)
+
+- **`tools/fetch_python_android.py`**: em vez de compilar o CPython cruzado
+  (que exige host POSIX), baixa os artefatos públicos do Chaquopy no Maven
+  Central — o CPython oficial compilado para Android, mesma versão 3.13 — e
+  deixa pronto: `jniLibs/<abi>/*.so` (libpython + ssl/crypto/sqlite),
+  `assets/python313.zip` (stdlib `.pyc` + `lib-dynload` por ABI),
+  `python-android/include/python3.13/` (headers) e `lib/<abi>/` (para o CMake
+  linkar). Nada disso é versionado; o script regenera a cada clone.
+- **`libpython3.13.so`** do Chaquopy depende só de `libm`, `libdl`, `liblog` e
+  `libc`, então carrega junto das outras bibliotecas do app (conferido com
+  `llvm-readelf`: `libmain.so` agora tem `NEEDED libpython3.13.so`).
+- **Gradle**: `app/build.gradle` detecta `python-android/include/python3.13/Python.h`
+  e passa `-DBDROID_WITH_PYTHON=ON -DBDROID_PYTHON_DIR=...` sozinho; sem esses
+  arquivos o build continua idêntico ao anterior (stub, botão `PY` oculto).
+  `jniLibs.srcDirs` agora inclui `src/main/jniLibs` além de `libs`.
+- **`bdroid_python_init(mesh, home)`**: no Android usa `PyConfig` com
+  `home = filesDir/python313` e `module_search_paths` = [home,
+  home/lib-dynload, pai do home] (o pai tem o `script.py`). `home` nulo mantém
+  o `Py_InitializeEx` do host. `main.cpp` monta esse caminho com
+  `SDL_AndroidGetInternalStoragePath()`.
+- **`MainActivity`**: extrai `assets/python313.zip` para `filesDir/python313`
+  uma vez (marcador `.ok`), pegando as entradas `<abi>/...` e movendo-as para
+  `lib-dynload/`.
+- **APK**: `versionCode 7`, `versionName 0.5.0-m7`, 41,7 MB. Conferido com
+  `unzip -l`: `lib/arm64-v8a/libpython3.13.so` (5,39 MB),
+  `lib/x86_64/libpython3.13.so` (5,33 MB), as três libs de extensão em cada ABI
+  e `assets/python313.zip` (7,8 MB).
+- **Teste do caminho Android fora do aparelho**: o zip de assets foi extraído
+  no layout de `filesDir` e `py_run` rodou com esse `home` — `sys.path` igual a
+  `[home, home/lib-dynload, pai]`, `sys.prefix = home`, `import json, math, re,
+  datetime, random` e `torre.py` (`v=48 f=72 sel=72`) tudo OK. Prova que a
+  configuração de `PyConfig` e a stdlib empacotada funcionam; falta só o
+  aparelho para validar o `libpython` e as extensões `.so` de verdade.
 
 ### Repositório do GitHub reorganizado ✅ (2026-12-10)
 
@@ -609,10 +643,9 @@ com junctions de `blender` e `external/SDL`: **EXIT=0**.
    sliders do painel (toque e arrasto), `AXS` mudando o eixo de
    `ROT`/`SCL`/`MIR`, `WIR`/`GRI`, `ALL`/`NON`, `OBJ`/`STL`/`GLB` com e sem
    seleção, `CUT` com 1..4 cortes e a notificação de 3 s.
-2. **Fechar o Python no aparelho**: rodar `tools/build-python-android.sh` em
-   Linux/macOS, empacotar `libpython*.so` + zip da stdlib nas duas ABIs e
-   apontar `PYTHONPATH` antes de `Py_Initialize`; depois validar o botão `PY`
-   com `tools/examples/torre.py`.
+2. **Validar o Python no aparelho**: instalar o APK 0.5.0-m7, copiar
+   `tools/examples/torre.py` para `Android/data/org.bdroid/files/script.py` e
+   tocar em `PY` — espera-se `PY OK` e a torre na tela.
 3. Seletor de arquivo (SAF) para importar qualquer OBJ e escolher onde exportar.
 4. Simetria ao vivo, materiais/normais de face no viewport e `.blend`.
 5. Escala não-uniforme combinada (aplicar dois eixos no mesmo arrasto).

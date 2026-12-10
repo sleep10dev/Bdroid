@@ -15,8 +15,8 @@ o script edita a **mesma BMesh** que o HUD desenha, com o mesmo undo.
 O app executa o arquivo, redesenha a malha e mostra `PY OK` (ou a linha do erro,
 em até 4 s). `print()` vai para o logcat com o prefixo `Bdroid:`.
 
-O botão **PY só aparece quando o build tem o interpretador** — a release atual
-sai sem ele (ver "Build para Android" abaixo).
+O botão **PY só aparece quando o build tem o interpretador**; o APK gerado com
+`tools/fetch_python_android.py` tem (ver "Build para Android" abaixo).
 
 ## API do módulo `bdroid`
 
@@ -122,37 +122,63 @@ cmake --build native/build-py
 No MSYS2/UCRT64 o `find_package(Python3)` acha o Python do próprio ambiente
 (pacote `mingw-w64-ucrt-x86_64-python`).
 
+### Conferir o layout do aparelho sem aparelho
+
+`py_run` aceita um `home` como terceiro argumento, então dá para reproduzir o
+que o app faz: extrair `assets/python313.zip` no layout de `filesDir` e apontar
+para lá. O `sys.path` fica exatamente o do aparelho
+(`[home, home/lib-dynload, pai]`) e a stdlib `.pyc` carrega:
+
+```bash
+./native/build-py/py_run tools/examples/torre.py cubo /caminho/python313
+# PATH: ['.../python313', '.../python313/lib-dynload', '...']
+# [py_run] ok: v=48 f=72 sel=72
+```
+
+Os `.so` de `lib-dynload` são de Android e não carregam no host; o teste cobre a
+inicialização, a stdlib e o módulo `bdroid`.
+
 ## Build para Android
 
-No Android não existe Python de sistema: é preciso um CPython compilado
-cruzado. O script `tools/build-python-android.sh` faz isso em um host POSIX
-(Linux/macOS — o CPython não compila cruzado a partir do Windows) e deixa os
-prefixos prontos:
+No Android não existe Python de sistema. O Bdroid usa o CPython oficial
+compilado para Android publicado pelo [Chaquopy](https://chaquo.com/chaquopy/)
+no Maven Central (mesma versão 3.13 do interpretador), e o script
+`tools/fetch_python_android.py` baixa e organiza tudo:
 
 ```bash
-export ANDROID_NDK_ROOT=~/Android/Sdk/ndk/28.2.13676358
-tools/build-python-android.sh ./python-android
+python tools/fetch_python_android.py
+./android/gradlew -p android assembleDebug
 ```
 
-O resultado tem `include/`, `lib/libpython3.*.so` e a biblioteca padrão em zip.
-O CMake do app consome esse prefixo:
+Ele deixa no lugar:
 
-```bash
-cmake -DANDROID_ABI=arm64-v8a \
-      -DBDROID_WITH_PYTHON=ON \
-      -DBDROID_PYTHON_DIR=/caminho/python-android/arm64-v8a ...
-```
+| Caminho | Conteúdo |
+| --- | --- |
+| `android/app/src/main/jniLibs/<abi>/libpython3.13.so` | interpretador (entra no APK) |
+| `android/app/src/main/assets/python313.zip` | biblioteca padrão + `lib-dynload` |
+| `python-android/include/python3.13/` | headers para compilar a camada |
+| `python-android/lib/<abi>/libpython3.13.so` | o mesmo `.so`, para o CMake linkar |
 
-O `libpython` é copiado para o APK junto com as outras bibliotecas nativas.
+ABIs: `arm64-v8a` e `x86_64` (`--abi` restringe). Nada disso é versionado — o
+`.gitignore` ignora as pastas e o zip; rode o script de novo a cada clone.
 
-### O que ainda falta para o APK de release
+O Gradle liga a camada Python sozinho: se `python-android/include/python3.13/Python.h`
+existir, ele passa `-DBDROID_WITH_PYTHON=ON -DBDROID_PYTHON_DIR=...` ao CMake e
+empacota o `libpython`. Sem esses arquivos o app compila com o stub, o botão
+**PY** fica oculto e o binário sai igual ao de antes.
 
-- Empacotar `libpython3.*.so` e o zip da biblioteca padrão nas ABIs do app e
-  extrair o zip no primeiro uso (o `PYTHONPATH` precisa apontar para ele antes
-  de `Py_Initialize`).
-- Rodar `tools/build-python-android.sh` em uma máquina Linux/macOS; o ambiente
-  de desenvolvimento atual é Windows, onde o build cruzado do CPython não é
-  suportado.
+### Por que não compilar o CPython aqui
 
-Enquanto isso não acontece, o código da camada, o módulo `bdroid`, os testes e
-o executor `py_run` funcionam e são verificados no host.
+Compilar o CPython cruzado para Android exige um host POSIX (o script antigo
+`tools/build-python-android.sh` ainda serve para isso). O Chaquopy já publica
+exatamente esse resultado pronto, o que dispensa a etapa no Windows — o
+`libpython3.13.so` de lá só depende de `libm`, `libdl`, `liblog` e `libc`, então
+carrega junto das outras bibliotecas do app sem nada extra.
+
+### No aparelho
+
+O `MainActivity` extrai `assets/python313.zip` para `files/python313` na
+primeira execução (marcador `.ok`, ~1500 arquivos, uma vez só) e o C++ sobe o
+interpretador com `home = filesDir/python313`, pondo `lib-dynload` no
+`sys.path`. O script do usuário continua em
+`Android/data/org.bdroid/files/script.py`.

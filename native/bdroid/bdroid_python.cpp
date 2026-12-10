@@ -623,15 +623,107 @@ int bdroid_python_available(void)
   return 1;
 }
 
-int bdroid_python_init(BdroidMesh *mesh)
+/** O PyConfig só aceita wchar_t: decodifica o caminho como UTF-8. */
+static bool to_wide(const char *text, std::wstring &r_out)
+{
+  if (text == nullptr) {
+    return false;
+  }
+  r_out.clear();
+  const unsigned char *p = (const unsigned char *)text;
+  while (*p != 0) {
+    unsigned code;
+    int extra;
+    if (*p < 0x80) {
+      code = *p;
+      extra = 0;
+    }
+    else if ((*p & 0xE0) == 0xC0) {
+      code = *p & 0x1F;
+      extra = 1;
+    }
+    else if ((*p & 0xF0) == 0xE0) {
+      code = *p & 0x0F;
+      extra = 2;
+    }
+    else if ((*p & 0xF8) == 0xF0) {
+      code = *p & 0x07;
+      extra = 3;
+    }
+    else {
+      return false;
+    }
+    ++p;
+    for (int i = 0; i < extra; ++i, ++p) {
+      if ((*p & 0xC0) != 0x80) {
+        return false;
+      }
+      code = (code << 6) | (*p & 0x3F);
+    }
+    r_out.push_back((wchar_t)code);
+  }
+  return true;
+}
+
+/** Sobe o interpretador com `home` explícito (Android) ou o padrão (host). */
+static bool initialize(const char *home)
+{
+  PyImport_AppendInittab("bdroid", PyInit_bdroid);
+
+  if (home == nullptr || home[0] == 0) {
+    Py_InitializeEx(0);
+    return true;
+  }
+
+  std::wstring whome;
+  if (!to_wide(home, whome)) {
+    return false;
+  }
+
+  PyConfig config;
+  PyConfig_InitPythonConfig(&config);
+  config.install_signal_handlers = 0;
+
+  PyStatus status = PyConfig_SetString(&config, &config.home, whome.c_str());
+  if (!PyStatus_Exception(status)) {
+    config.module_search_paths_set = 1;
+    status = PyWideStringList_Append(&config.module_search_paths, whome.c_str());
+  }
+
+  /* `lib-dynload`: extensões (.so) da biblioteca padrão. */
+  if (!PyStatus_Exception(status)) {
+    std::wstring dynload = whome + L"/lib-dynload";
+    status = PyWideStringList_Append(&config.module_search_paths, dynload.c_str());
+  }
+
+  /* O diretório pai tem os scripts do usuário (script.py), para o script poder
+   * importar módulos vizinhos. */
+  if (!PyStatus_Exception(status)) {
+    const size_t cut = whome.find_last_of(L"/\\");
+    if (cut != std::wstring::npos && cut > 0) {
+      const std::wstring parent = whome.substr(0, cut);
+      status = PyWideStringList_Append(&config.module_search_paths, parent.c_str());
+    }
+  }
+
+  if (!PyStatus_Exception(status)) {
+    status = Py_InitializeFromConfig(&config);
+  }
+  PyConfig_Clear(&config);
+
+  return !PyStatus_Exception(status) && Py_IsInitialized() != 0;
+}
+
+int bdroid_python_init(BdroidMesh *mesh, const char *home)
 {
   g_mesh = mesh;
   if (g_ready) {
     return 1;
   }
 
-  PyImport_AppendInittab("bdroid", PyInit_bdroid);
-  Py_InitializeEx(0);
+  if (!initialize(home)) {
+    return 0;
+  }
 
   char err[512];
   if (!run_source(kCaptureBootstrap, "<bdroid>", err, (int)sizeof(err))) {
@@ -707,7 +799,7 @@ int bdroid_python_available(void)
   return 0;
 }
 
-int bdroid_python_init(BdroidMesh *)
+int bdroid_python_init(BdroidMesh *, const char *)
 {
   return 0;
 }

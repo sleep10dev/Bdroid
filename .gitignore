@@ -36,3 +36,7 @@ keystore.properties
 
 # Logs temporários
 build-log*.txt
+
+# CPython para Android: binários regenerados por tools/fetch_python_android.py
+/python-android/
+/android/app/src/main/assets/python313.zip

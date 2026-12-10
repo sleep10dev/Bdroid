@@ -680,6 +680,27 @@ int main(int, char **) {
 #endif
   };
 
+  /* Onde a biblioteca padrão do CPython foi extraída dos assets
+   * (filesDir/python313). Fica no armazenamento interno porque a pasta dos
+   * assets empacotada no APK não é legível pelo interpretador; o externo
+   * pode nem existir. nullptr quando o app foi compilado sem Python. */
+  auto python_home = []() -> const char * {
+#if defined(__ANDROID__) && BDROID_WITH_PYTHON
+    static char home[1024];
+    static bool done = false;
+    if (!done) {
+      done = true;
+      const char *dir = SDL_AndroidGetInternalStoragePath();
+      if (dir != nullptr && dir[0] != '\0') {
+        std::snprintf(home, sizeof(home), "%s/python313", dir);
+      }
+    }
+    return home[0] != '\0' ? home : nullptr;
+#else
+    return nullptr;
+#endif
+  };
+
   /* Exporta um formato só. Havendo faces selecionadas, grava só a seleção. */
   auto export_one = [&](bdroid_hud::ToolId id) {
     char path[1100];
@@ -804,7 +825,9 @@ int main(int, char **) {
         }
 
         char err[256] = "";
-        if (!bdroid_python_init(mesh)) {
+        /* No Android a biblioteca padrão é extraída dos assets na primeira
+         * execução; `filesDir/python313` guarda encodings/ e lib-dynload/. */
+        if (!bdroid_python_init(mesh, python_home())) {
           std::snprintf(hud_notice, sizeof(hud_notice), "FALHA PY");
           SDL_Log("Bdroid: falha ao iniciar o Python");
           hud_notice_until = SDL_GetTicks() + 3000;

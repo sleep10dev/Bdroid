@@ -587,7 +587,9 @@ BDROID_EXPORT void bdroid_api_smoke()
   {
     bdroid_mesh_clear(mesh);
     BDROID_CHECK(bdroid_python_available() == 1);
-    BDROID_CHECK(bdroid_python_init(mesh) == 1);
+    /* O app no Android passa o diretório da biblioteca padrão; aqui usamos o
+     * diretório atual para exercitar o mesmo caminho (PyConfig). */
+    BDROID_CHECK(bdroid_python_init(mesh, nullptr) == 1);
 
     char err[512] = "";
     const char *script =

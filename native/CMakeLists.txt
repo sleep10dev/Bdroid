@@ -246,9 +246,10 @@ target_compile_options(bdroid_api PRIVATE ${BDROID_WARN_OFF} ${BDROID_VISIBILITY
 # Python embutido (opcional).
 #
 # No host, `-DBDROID_WITH_PYTHON=ON` acha o Python da máquina e liga a camada
-# de script (usada nos testes). No Android não existe Python de sistema: é
-# preciso um CPython cruzado (ver tools/build-python-android.sh) e apontar
-# -DBDROID_PYTHON_DIR=<prefixo com include/ e lib/libpython3.*.so>.
+# de script (usada nos testes). No Android não existe Python de sistema: o
+# interpretador vem pronto do Chaquopy (CPython oficial compilado para Android)
+# com tools/fetch_python_android.py, e o build aponta para esse prefixo com
+# -DBDROID_PYTHON_DIR=<raiz>/python-android (include/ + lib/<abi>/).
 # Sem Python, bdroid_python.cpp compila o stub e o app segue funcionando.
 # ---------------------------------------------------------------------------
 option(BDROID_WITH_PYTHON "Compila a camada de script Python" OFF)
@@ -259,23 +260,14 @@ if(BDROID_WITH_PYTHON)
       message(FATAL_ERROR
         "BDROID_WITH_PYTHON no Android exige -DBDROID_PYTHON_DIR=<prefixo do CPython>")
     endif()
-    set(BDROID_PY_INCLUDE "${BDROID_PYTHON_DIR}/include")
-    file(GLOB BDROID_PY_LIBS "${BDROID_PYTHON_DIR}/lib/libpython3*.so")
+    set(BDROID_PY_INCLUDE "${BDROID_PYTHON_DIR}/include/python3.13")
+    # tools/fetch_python_android.py deixa o .so por ABI em lib/<abi>/ (e o
+    # Gradle empacota a mesma cópia a partir de jniLibs/).
+    file(GLOB BDROID_PY_LIBS "${BDROID_PYTHON_DIR}/lib/${ANDROID_ABI}/libpython3*.so")
     if(NOT BDROID_PY_LIBS)
-      file(GLOB BDROID_PY_LIBS "${BDROID_PYTHON_DIR}/lib/libpython3*.a")
+      message(FATAL_ERROR
+        "Nao achei libpython3* em ${BDROID_PYTHON_DIR}/lib/${ANDROID_ABI} (rode tools/fetch_python_android.py)")
     endif()
-    if(NOT BDROID_PY_LIBS)
-      message(FATAL_ERROR "Nao achei libpython3* em ${BDROID_PYTHON_DIR}/lib")
-    endif()
-    # O .so vai para o APK junto com o resto das bibliotecas do app.
-    foreach(py_lib ${BDROID_PY_LIBS})
-      if(py_lib MATCHES "[.]so$")
-        get_filename_component(py_name "${py_lib}" NAME)
-        add_custom_command(TARGET bdroid_api POST_BUILD
-          COMMAND ${CMAKE_COMMAND} -E copy_if_different "${py_lib}"
-                  "${CMAKE_CURRENT_BINARY_DIR}/${py_name}")
-      endif()
-    endforeach()
     target_include_directories(bdroid_api PUBLIC "${BDROID_PY_INCLUDE}")
     target_link_libraries(bdroid_api PUBLIC ${BDROID_PY_LIBS} log)
   else()

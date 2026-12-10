@@ -39,7 +39,8 @@ int main(int argc, char **argv)
   }
 
   int status = 0;
-  if (!bdroid_python_init(mesh)) {
+  const char *home = (argc > 3) ? argv[3] : nullptr;
+  if (!bdroid_python_init(mesh, home)) {
     std::printf("falha ao iniciar o interpretador\n");
     status = 1;
   }
