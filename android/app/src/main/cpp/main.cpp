@@ -540,7 +540,8 @@ int main(int, char **) {
 
   /* Eixo das transformações (ROT/SCL/MIR/SPN), alternado pelo botão AXS. */
   int tool_axis = 2;
-  static const char *kAxisNames[3] = {"EIXO X", "EIXO Y", "EIXO Z"};
+  bdroid_hud::ToolParams tool_params;
+  bdroid_hud::HudLayout hud_layout;
   bool show_wireframe = false;
   bool show_grid = true;
 
@@ -592,7 +593,7 @@ int main(int, char **) {
     int ok = 0;
     switch (tool) {
       case bdroid_hud::TOOL_SUBDIV:
-        ok = bdroid_mesh_subdivide_selected(mesh, 1);
+        ok = bdroid_mesh_subdivide_selected(mesh, tool_params.cuts);
         break;
       case bdroid_hud::TOOL_SMOOTH:
         ok = bdroid_mesh_smooth_selected(mesh, 0.5f);
@@ -647,6 +648,25 @@ int main(int, char **) {
 
   enum TouchMode { TOUCH_NONE, TOUCH_HUD, TOUCH_ORBIT, TOUCH_PAINT_SELECT, TOUCH_DRAG_TOOL, TOUCH_PINCH };
   TouchMode touch_mode = TOUCH_NONE;
+
+  /* Slider em arrasto: -1 quando nenhum. */
+  int slider_drag = -1;
+
+  auto apply_slider = [&](int index, float px) {
+    if (index < 0 || index >= (int)hud_layout.sliders.size()) {
+      return;
+    }
+    const bdroid_hud::Slider &s = hud_layout.sliders[(size_t)index];
+    const float v = bdroid_hud::slider_value_at(s, px);
+    if (s.integer) {
+      const int step = (int)std::lround(v * (float)s.int_max);
+      tool_params.cuts = std::clamp(step, 1, s.int_max);
+      hud_layout.sliders[(size_t)index].int_value = tool_params.cuts;
+      return;
+    }
+    tool_params.strength[active_tool] = v;
+    hud_layout.sliders[(size_t)index].value = v;
+  };
 
   /* Diretório onde o app grava e lê os modelos (armazenamento externo do app
    * no Android; o diretório atual no host). */
@@ -733,9 +753,6 @@ int main(int, char **) {
         if (!apply_instant_tool(id)) {
           active_tool = id;
         }
-        break;
-      case bdroid_hud::TOOL_PAGE:
-        hud_page = (hud_page + 1) % bdroid_hud::kHudPages;
         break;
       case bdroid_hud::TOOL_UNDO:
         if (bdroid_mesh_undo(mesh)) {
@@ -837,6 +854,8 @@ int main(int, char **) {
     SDL_GL_GetDrawableSize(window, &dw, &dh);
     if (dh <= 0) dh = 1;
 
+    int mv_now = 0, mf_now = 0;
+    bdroid_mesh_counts(mesh, &mv_now, nullptr, &mf_now);
     bdroid_hud::HudState hud_state;
     hud_state.active_tool = active_tool;
     hud_state.can_undo = bdroid_mesh_can_undo(mesh) != 0;
@@ -845,7 +864,15 @@ int main(int, char **) {
     hud_state.axis = tool_axis;
     hud_state.wireframe = show_wireframe;
     hud_state.grid = show_grid;
-    const auto hud_buttons = bdroid_hud::build_layout(dw, dh, hud_state);
+    hud_state.verts = mv_now;
+    hud_state.faces = mf_now;
+    hud_state.selected = bdroid_mesh_selected_count(mesh);
+    hud_state.strength = tool_params.strength[active_tool];
+    hud_state.cuts = tool_params.cuts;
+    hud_state.yaw = yaw;
+    hud_state.pitch = pitch;
+    hud_layout = bdroid_hud::build_layout(dw, dh, hud_state);
+    const auto &hud_buttons = hud_layout.buttons;
 
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
@@ -882,10 +909,26 @@ int main(int, char **) {
           finger_down_ms = SDL_GetTicks();
           drag_preview_applied = false;
 
-          const int btn_idx = bdroid_hud::hit_test(
-              hud_buttons, ev.tfinger.x * (float)dw, ev.tfinger.y * (float)dh);
+          const float px = ev.tfinger.x * (float)dw;
+          const float py = ev.tfinger.y * (float)dh;
+
+          const int slider_idx = bdroid_hud::hit_test_slider(hud_layout.sliders, px, py);
+          if (slider_idx >= 0) {
+            slider_drag = slider_idx;
+            apply_slider(slider_idx, px);
+            touch_mode = TOUCH_HUD;
+            break;
+          }
+
+          const int btn_idx = bdroid_hud::hit_test(hud_buttons, px, py);
           if (btn_idx >= 0) {
-            handle_hud_button(hud_buttons[btn_idx].id);
+            const bdroid_hud::Button &b = hud_buttons[(size_t)btn_idx];
+            if (b.is_tab) {
+              hud_page = b.page;
+            }
+            else if (b.enabled) {
+              handle_hud_button(b.id);
+            }
             touch_mode = TOUCH_HUD;
             break;
           }
@@ -905,7 +948,7 @@ int main(int, char **) {
             } else if (active_tool == bdroid_hud::TOOL_LOOPCUT) {
               /* Loop cut na aresta da face mais próxima do toque. */
               if (bdroid_mesh_push_undo(mesh)) {
-                if (bdroid_mesh_loop_cut(mesh, f, hit, 1)) {
+                if (bdroid_mesh_loop_cut(mesh, f, hit, tool_params.cuts)) {
                   upload_mesh();
                   upload_selection();
                   std::snprintf(hud_notice, sizeof(hud_notice), "CUT");
@@ -960,6 +1003,13 @@ int main(int, char **) {
           }
 
           if (!fingers[0].down || fingers[0].id != ev.tfinger.fingerId) break;
+
+          if (slider_drag >= 0) {
+            apply_slider(slider_drag, ev.tfinger.x * (float)dw);
+            last_x = ev.tfinger.x;
+            last_y = ev.tfinger.y;
+            break;
+          }
 
           if (touch_mode == TOUCH_ORBIT) {
             yaw += (ev.tfinger.x - last_x) * 6.0f;
@@ -1023,12 +1073,9 @@ int main(int, char **) {
 
           if (touch_mode == TOUCH_DRAG_TOOL) {
             if (is_tap && !drag_preview_applied) {
-              float def_amount = 0.4f;
-              if (active_tool == bdroid_hud::TOOL_INSET) def_amount = 0.2f;
-              else if (active_tool == bdroid_hud::TOOL_BEVEL) def_amount = 0.1f;
-              else if (active_tool == bdroid_hud::TOOL_MOVE) def_amount = 0.25f;
-              else if (active_tool == bdroid_hud::TOOL_ROTATE) def_amount = 0.2618f; /* 15° */
-              else if (active_tool == bdroid_hud::TOOL_SCALE) def_amount = 1.25f;
+              float lo = 0.0f, hi = 1.0f;
+              bdroid_hud::tool_strength_range(active_tool, &lo, &hi);
+              const float def_amount = lo + (hi - lo) * tool_params.strength[active_tool];
 
               if (bdroid_mesh_restore_undo_peek(mesh) && apply_drag_tool(active_tool, def_amount)) {
                 drag_preview_applied = true;
@@ -1044,6 +1091,10 @@ int main(int, char **) {
             upload_selection();
           }
 
+          if (slider_drag >= 0) {
+            apply_slider(slider_drag, ev.tfinger.x * (float)dw);
+            slider_drag = -1;
+          }
           touch_mode = TOUCH_NONE;
           break;
         }
@@ -1131,26 +1182,10 @@ int main(int, char **) {
       glDisable(GL_POLYGON_OFFSET_FILL);
     }
 
-    int mv = 0, me = 0, mf = 0;
-    bdroid_mesh_counts(mesh, &mv, &me, &mf);
-    char status_buf[64];
-    std::snprintf(status_buf,
-                  sizeof(status_buf),
-                  "%s V%d F%d S%d %s",
-                  kPrimitiveNames[current_primitive],
-                  mv,
-                  mf,
-                  bdroid_mesh_selected_count(mesh),
-                  kAxisNames[tool_axis]);
-
-    if (hud_notice[0] != '\0') {
-      if (SDL_GetTicks() < hud_notice_until) {
-        std::snprintf(status_buf, sizeof(status_buf), "%s", hud_notice);
-      } else {
-        hud_notice[0] = '\0';
-      }
+    if (hud_notice[0] != '\0' && SDL_GetTicks() >= hud_notice_until) {
+      hud_notice[0] = '\0';
     }
-    hud.draw(dw, dh, hud_buttons, status_buf);
+    hud.draw(dw, dh, hud_layout, hud_state, hud_notice);
 
     SDL_GL_SwapWindow(window);
   }

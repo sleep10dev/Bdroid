@@ -8,7 +8,7 @@ Atualizado: 2026-12-10
 - Atalho no workspace: `C:\Users\User\Documents\Projeto Padrão\Bdroid`
   → junção para `C:\Bdroid`.
 
-## Fase atual: M4 ✅ + M3 ✅ + M3.2 ✅ + M3.3 ✅ + M3.4 ✅ (exportação por formato e da seleção, eixo único, grade/wireframe) — APK 0.3.1-m3d ✅
+## Fase atual: M3 ✅ + M4 ✅ + M5 ✅ (interface avançada: abas, painel de sliders, gizmo, fonte 5x7) — APK 0.4.0-m5 ✅
 
 ### Decisões confirmadas
 - Foco inicial: **modelagem tátil** (bmesh).
@@ -499,6 +499,49 @@ Atualizado: 2026-12-10
 - **Verificação**: build host `bmesh_smoke_host.exe` **EXIT=0** com todos os
   casos, e `assembleDebug` OK (`versionCode 4`, `versionName 0.3.1-m3d`).
 
+### M5 — interface visual avançada ✅ (2026-12-10)
+
+O HUD deixou de ser uma grade anônima de páginas `P1..P4` e virou uma interface
+com hierarquia. Tudo continua sendo desenhado em GLES 3 por cima do viewport,
+mas agora a geometria nasce em `Canvas` (sem OpenGL), o que permitiu testar o
+layout no host.
+
+- **`Canvas`**: acumula triângulos em `(x, y, r, g, b, a)`. Primitivas:
+  `rect`, `round_rect` (cantos por leque de triângulos), `line` (traço com
+  espessura), `circle`, `text`. `HudRenderer` só sobe o buffer e desenha.
+- **Fonte 5x7** (`glyph()`), uma linha de 5 bits por linha de pixel, no lugar da
+  3x5. A escala vem de `Canvas::text_scale_to_fit(rótulo, largura, altura)`,
+  então nenhum texto vaza do botão entre 720 px e tablet.
+- **Abas de categoria** no rodapé: `MODELO`, `TRANS`, `ARQUIVO`, `VISTA`. Cada
+  uma tem uma paleta de 2 × 5 botões; a paleta mantém o tamanho ao trocar de
+  aba e a aba ativa fica em laranja.
+- **Painel de contexto** com sliders da ferramenta ativa:
+  deslocamento/espessura/offset (`EXT`, `INS`, `BEV`, `MOV`, `SOL`, `NET`),
+  ângulo (`ROT`), fator (`SCL`), fator de suavização (`SMO`) e cortes inteiros
+  (`SUB`, `CUT`, 1..4). O slider alimenta o toque curto; arrastar na malha
+  continua analógico.
+- **Gizmo de eixos** no canto superior esquerdo, projetado com a mesma órbita
+  da câmera, com o eixo de `AXS` em destaque.
+- **Barra de status** com `V`/`F`/`S` e a pílula do eixo ativo.
+- **Estados visuais**: ativo em laranja, perigo vinho (`DEL`), desabilitado
+  apagado (`UND`/`RED` sem histórico), interruptores (`WIR`, `GRI`) acesos.
+- **Detalhes que só apareceram na prévia**: as abas eram desenhadas duas vezes
+  no mesmo frame (a segunda passada cobria a paleta) e rótulos longos como
+  `TRANSFORMAR` não cabiam na aba.
+- **Tabelas em vez de `switch`**: `tool_label`/`tool_title` passaram a usar
+  arrays indexados pelo enum. O `-O2` do clang estava **removendo** literais de
+  um `switch` inline (o `libmain.so` saía sem `GRADE DO CHAO`, `SUZANNE`,
+  `SELECIONAR TUDO`); a tabela mantém todos no binário, com `static_assert` no
+  tamanho.
+- **Prévia no host** (`tools/hud_preview.cpp`): rasteriza em software e valida
+  botão fora da tela, texto que não cabe e sobreposição. Rodado em
+  1080×2244, 720×1280, 1600×2560 e 2244×1080 (paisagem) — **0 problemas**.
+  A imagem de referência está em `docs/hud-preview.png`.
+- **Documentação**: `docs/HUD.md` descreve estrutura, abas, parâmetros, cores e
+  como gerar a prévia.
+- **APK**: `versionCode 5`, `versionName 0.4.0-m5`; `assembleDebug` OK. Rótulos
+  novos conferidos dentro de `lib/arm64-v8a/libmain.so`.
+
 ### Repositório do GitHub reorganizado ✅ (2026-12-10)
 
 O repositório publicado estava com a árvore **achatada por um `unzip` sem o
@@ -522,12 +565,13 @@ funciona logo após o clone e o `preparar.ps1`. Build a partir do clone,
 com junctions de `blender` e `external/SDL`: **EXIT=0**.
 
 ### Próximo passo exato
-1. Conectar um aparelho/emulador (`adb devices`) e validar no APK as quatro
-   páginas do HUD: `AXS` mudando o eixo de `ROT`/`SCL`/`MIR`, `WIR`/`GRI` no
-   viewport, `ALL`/`NON`, `OBJ`/`STL`/`GLB` (com e sem seleção) e `CUT`.
-2. Continuar **M3/M5**: seletor de arquivo (SAF) para importar qualquer OBJ,
-   simetria ao vivo, materiais no viewport e `.blend`.
-3. Escala não-uniforme combinada (aplicar dois eixos no mesmo arrasto).
+1. Conectar um aparelho (`adb devices`) e validar no APK: troca de abas,
+   sliders do painel (toque e arrasto), `AXS` mudando o eixo de
+   `ROT`/`SCL`/`MIR`, `WIR`/`GRI`, `ALL`/`NON`, `OBJ`/`STL`/`GLB` com e sem
+   seleção, `CUT` com 1..4 cortes e a notificação de 3 s.
+2. Seletor de arquivo (SAF) para importar qualquer OBJ e escolher onde exportar.
+3. Simetria ao vivo, materiais/normais de face no viewport e `.blend`.
+4. Escala não-uniforme combinada (aplicar dois eixos no mesmo arrasto).
 
 ## Bloqueios / riscos
 - **Caminho não-ASCII** com acento quebra o AGP/NDK; use um caminho curto e
@@ -535,4 +579,7 @@ com junctions de `blender` e `external/SDL`: **EXIT=0**.
 - **Dependências nativas** p/ Android/bionic não existem prontas — é o maior
   esforço (M1).
 - **GPU**: viewport próprio em GLES 3; o `draw`/`gpu` desktop fica de fora por ora.
+- **Emulador**: o AVD x86_64 do SDK exige aceleração de hardware, que não existe
+  neste ambiente — por isso a validação de layout é feita por
+  `tools/hud_preview.cpp` no host.
 - **Licença**: GPLv3 — distribuir APK exige publicar a fonte.

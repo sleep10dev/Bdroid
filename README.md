@@ -19,26 +19,28 @@ transformações e exportar seus modelos diretamente pelo celular. Toda a
 geometria nasce e é editada em BMesh, com os mesmos operadores que o Blender usa
 por baixo.
 
-## ✨ Novidades da versão 0.3.1-m3d
+## ✨ Novidades da versão 0.4.0-m5
 
-- 🎯 **Eixo de transformação (`AXS`)**: o botão na página 4 alterna X, Y e Z.
-  Girar (`ROT`), escalar (`SCL`), espelhar (`MIR`) e revolver (`SPN`) passam a
-  usar o eixo escolhido; o eixo atual aparece no canto superior esquerdo.
-- 📤 **Exportação individual (`OBJ` / `STL` / `GLB`)**: cada formato tem o seu
-  botão na página 3, além do `EXP` que continua gravando os três de uma vez.
-- 🔎 **Exportar só a seleção**: havendo faces selecionadas, qualquer exportação
-  grava apenas elas — índices, normais e limites são recalculados para a região.
-- 👁️ **Grade e wireframe no viewport**: `GRI` (página 4) mostra a grade do chão
-  e `WIR` (página 3) sobrepõe as arestas da malha. Ambos são interruptores.
-- ✅ **Seleção em massa**: `ALL` e `NON` (página 4) marcam ou limpam todas as
-  faces de uma vez.
-- 🧱 **Malhas grandes**: os buffers do viewport crescem sob demanda, então
-  Suzanne subdividida não desaparece mais por excesso de triângulos.
-- ↩️ **Importação com undo**: um OBJ importado agora pode ser desfeito como
-  qualquer outra edição, e falhas de leitura não deixam snapshot órfão.
-- 🔒 **Câmera estável**: a órbita é limitada para a cena não virar de cabeça
-  para baixo.
-- 📦 **APK novo**: `0.3.1-m3d`, para `arm64-v8a` e `x86_64`.
+- 🎛️ **Interface reorganizada em abas**: `MODELO`, `TRANS`, `ARQUIVO` e `VISTA`
+  no rodapé, cada uma com uma paleta de 2 × 5 botões. Acabaram as páginas
+  `P1..P4` sem nome.
+- 🎚️ **Painel de contexto com sliders**: a ferramenta ativa mostra os seus
+  parâmetros — deslocamento da extrusão, espessura do inset/bevel/treliça,
+  ângulo da rotação, fator da escala e número de cortes do subdividir/loop cut.
+  O slider vale para o toque curto; arrastar continua analógico.
+- 🔤 **Fonte 5x7** no lugar da 3x5, com escala automática por botão: nenhum
+  rótulo vaza da caixa, de 720 px a tablet.
+- 🧭 **Gizmo de eixos**: canto superior esquerdo mostra X/Y/Z na orientação da
+  câmera, com o eixo escolhido em destaque.
+- 📊 **Barra de status** com vértices, faces e faces selecionadas, e a pílula do
+  eixo ativo.
+- 🎨 **Estados visuais**: aba/ferramenta ativa em laranja, interruptores
+  (`WIR`, `GRI`) acesos quando ligados, `DEL` em vinho e botões desabilitados
+  apagados (`UND`/`RED` sem histórico).
+- 🔔 **Notificações** em pílula centralizada, 3 s.
+- 🧪 **Prévia no host**: `tools/hud_preview.cpp` rasteriza o HUD sem aparelho e
+  valida o layout (botão fora da tela, texto que não cabe, sobreposição).
+- 📦 **APK novo**: `0.4.0-m5`, para `arm64-v8a` e `x86_64`.
 
 ## 🧰 Ferramentas disponíveis
 
@@ -57,6 +59,15 @@ por baixo.
   binário (`.glb`) — por formato ou de uma vez, da malha inteira ou só da
   seleção — e importação de OBJ.
 
+## 📚 Documentação
+
+- [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md) — como o núcleo do Blender foi
+  portado.
+- [`docs/HUD.md`](docs/HUD.md) — layout da interface, parâmetros e como gerar a
+  prévia sem aparelho.
+- [`docs/AMBIENTE.md`](docs/AMBIENTE.md) — ferramentas e versões do build.
+- [`docs/PLANO.md`](docs/PLANO.md) — plano por etapas e o que já foi cumprido.
+
 ## 🛠️ O que ainda está por vir?
 
 O desenvolvimento continua! Estas são algumas das funcionalidades planejadas:
@@ -65,10 +76,10 @@ O desenvolvimento continua! Estas são algumas das funcionalidades planejadas:
 - 📂 Seleção de arquivos em qualquer pasta do aparelho (SAF).
 - 📐 Escala não-uniforme por eixo combinada (X, Y e Z ao mesmo tempo).
 - 💾 Suporte para abrir e salvar arquivos `.blend`.
-- 👁️ Melhorias no viewport: materiais, normais de face e eixos globais.
+- 👁️ Materiais e normais de face no viewport.
 - 🪞 Simetria em tempo real.
 - 🎨 Seleção por vértices, arestas e caixa.
-- 📦 Versão de release assinada e testes no dispositivo.
+- 📦 Versão de release assinada.
 - 🐍 Suporte opcional a Python no Android.
 
 ## 📊 Status do desenvolvimento
@@ -80,7 +91,7 @@ O desenvolvimento continua! Estas são algumas das funcionalidades planejadas:
 | Visualização de malhas 3D | ✅ Concluída |
 | Ferramentas de modelagem tátil | ✅ Concluída |
 | Importação e exportação | ✅ Concluída |
-| Interface visual avançada | 🟡 Em andamento |
+| Interface visual avançada | ✅ Concluída |
 | Suporte a Python | ⏳ Pendente |
 
 Legenda: ✅ Concluído · 🟡 Em andamento · ⏳ Ainda não iniciado
